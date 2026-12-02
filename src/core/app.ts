@@ -1,0 +1,511 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Sound } from './audio';
+import { Store } from './store';
+import { radialTexture } from './shapes';
+import type { FidgetDefinition, FidgetInstance, FidgetPointer } from './types';
+import { Hud } from '../ui/hud';
+
+/** World units between tree slots. */
+const SPACING = 2.6;
+/** World units visible across the short side of the screen at zoom 1. */
+const VIEW_SPAN = 3.5;
+const FOV = 30;
+
+interface Entry {
+  def: FidgetDefinition;
+  pos: THREE.Vector3;
+  holder: THREE.Group;
+  inst: FidgetInstance | null;
+  appear: number;
+  seed: Seed | null;
+}
+
+interface Seed {
+  group: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+  dotMat: THREE.MeshBasicMaterial;
+  ring: THREE.Mesh;
+  progress: number;
+  fade: number;
+}
+
+type Grip =
+  | { kind: 'fidget'; entry: Entry }
+  | { kind: 'pan'; lastX: number; lastY: number; lastT: number };
+
+export class App {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
+  private sun: THREE.DirectionalLight;
+  private envMap: THREE.Texture;
+  private store = new Store();
+  private sound = new Sound();
+  private hud: Hud;
+  private entries: Entry[];
+  private focus: Entry;
+  private clock = performance.now() / 1000;
+
+  // Camera rig
+  private camPos = new THREE.Vector2();
+  private pan = new THREE.Vector2();
+  private panVel = new THREE.Vector2();
+  private zoom = 1;
+  private zoomTarget = 1;
+
+  private grips = new Map<number, Grip>();
+  private pinchDist = 0;
+  private raycaster = new THREE.Raycaster();
+  private plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    hudRoot: HTMLElement,
+    defs: FidgetDefinition[],
+  ) {
+    const params = new URLSearchParams(location.search);
+    if (params.has('reset')) this.store.reset();
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#c8d4d0', 1.4));
+    this.sun = new THREE.DirectionalLight('#fffaf2', 1.9);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.radius = 6;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.02;
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -3.5;
+    sc.right = sc.top = 3.5;
+    sc.near = 1;
+    sc.far = 30;
+    this.scene.add(this.sun, this.sun.target);
+
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.13 }));
+    ground.position.z = -0.32;
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+
+    this.hud = new Hud(hudRoot, {
+      muted: this.store.data.muted,
+      onMute: (m) => {
+        this.store.set('muted', m);
+        this.sound.setMuted(m);
+      },
+    });
+    this.sound.muted = this.store.data.muted;
+
+    // Build entries; make sure the root fidget is always unlocked.
+    this.entries = defs.map((def) => ({
+      def,
+      pos: new THREE.Vector3(def.position[0] * SPACING, def.position[1] * SPACING, 0),
+      holder: new THREE.Group(),
+      inst: null,
+      appear: 0,
+      seed: null,
+    }));
+    for (const e of this.entries) {
+      e.holder.position.copy(e.pos);
+      this.scene.add(e.holder);
+      if (!e.def.unlock) this.store.unlock(e.def.id);
+    }
+    // Catch up on unlocks earned in a previous version of the tree.
+    for (const e of this.entries) this.checkUnlock(e, true);
+    for (const e of this.entries) if (this.store.isUnlocked(e.def.id)) this.spawn(e, true);
+
+    this.focus = this.entries.find((e) => e.def.id === this.store.data.focus && e.inst) ?? this.entries.find((e) => e.inst)!;
+    this.camPos.set(this.focus.pos.x, this.focus.pos.y);
+    this.applyPalette(true);
+    this.hud.setCount(this.store.data.total, true);
+    this.refreshSeeds();
+
+    this.bindInput();
+    if (params.has('debug')) this.debugPanel();
+
+    const ro = new ResizeObserver(() => this.resize());
+    ro.observe(canvas);
+    this.resize();
+    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  // ---------- fidgets & unlocks ----------
+
+  private spawn(e: Entry, instant: boolean) {
+    if (e.inst) return;
+    e.inst = e.def.create({
+      envMap: this.envMap,
+      sound: this.sound,
+      haptic: (ms) => {
+        if ('vibrate' in navigator) navigator.vibrate?.(ms);
+      },
+      addSpins: (n) => this.onSpins(e, n),
+    });
+    e.holder.add(e.inst.object);
+    e.appear = instant ? 1 : 0;
+    e.holder.scale.setScalar(instant ? 1 : 0.001);
+  }
+
+  private onSpins(e: Entry, n: number) {
+    this.store.addSpins(e.def.id, n);
+    this.hud.setCount(this.store.data.total);
+    for (const other of this.entries) {
+      if (other.def.unlock?.after === e.def.id) this.checkUnlock(other, false);
+    }
+    this.refreshSeeds();
+  }
+
+  private checkUnlock(e: Entry, silent: boolean) {
+    const u = e.def.unlock;
+    if (!u || this.store.isUnlocked(e.def.id)) return;
+    if (!this.store.isUnlocked(u.after) || this.store.spinsOf(u.after) < u.spins) return;
+    this.store.unlock(e.def.id);
+    if (silent) return;
+    this.spawn(e, false);
+    this.sound.chime();
+    this.hud.toast(`${e.def.name} unlocked`);
+    setTimeout(() => this.setFocus(e), 900);
+  }
+
+  private setFocus(e: Entry) {
+    if (!e.inst || this.focus === e) return;
+    this.focus = e;
+    this.pan.set(0, 0);
+    this.panVel.set(0, 0);
+    this.store.set('focus', e.def.id);
+    this.applyPalette(false);
+  }
+
+  private applyPalette(instant: boolean) {
+    const p = this.focus.def.palette;
+    const s = document.documentElement.style;
+    if (instant) document.documentElement.classList.add('no-transition');
+    s.setProperty('--bg-top', p.bgTop);
+    s.setProperty('--bg-bottom', p.bgBottom);
+    s.setProperty('--ink', p.ink);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', p.bgTop);
+    this.hud.setName(this.unlockedCount() > 1 ? this.focus.def.name : '');
+    if (instant) requestAnimationFrame(() => document.documentElement.classList.remove('no-transition'));
+  }
+
+  private unlockedCount() {
+    return this.entries.filter((e) => e.inst).length;
+  }
+
+  /** Faint seeds mark the next fidgets, quietly filling as you get closer. */
+  private refreshSeeds() {
+    for (const e of this.entries) {
+      const u = e.def.unlock;
+      const visible = !!u && !e.inst && this.store.isUnlocked(u.after);
+      if (visible && !e.seed) e.seed = this.makeSeed(e);
+      if (e.seed) {
+        const progress = u ? Math.min(1, this.store.spinsOf(u.after) / u.spins) : 1;
+        if (visible && Math.abs(progress - e.seed.progress) > 0.002) {
+          e.seed.progress = progress;
+          e.seed.ring.geometry.dispose();
+          e.seed.ring.geometry = seedRing(progress);
+        }
+      }
+    }
+  }
+
+  private makeSeed(e: Entry): Seed {
+    const group = new THREE.Group();
+    const dotMat = new THREE.MeshBasicMaterial({
+      map: radialTexture([
+        [0, 'rgba(255,255,255,0.9)'],
+        [0.35, 'rgba(255,255,255,0.35)'],
+        [1, 'rgba(255,255,255,0)'],
+      ]),
+      transparent: true,
+      depthWrite: false,
+    });
+    const dot = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), dotMat);
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(seedRing(0), ringMat);
+    group.add(dot, ring);
+    group.position.copy(e.pos);
+    this.scene.add(group);
+    return { group, ringMat, dotMat, ring, progress: 0, fade: 0 };
+  }
+
+  // ---------- input ----------
+
+  private toWorld(clientX: number, clientY: number) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    return this.raycaster.ray.intersectPlane(this.plane, hit) ? hit : null;
+  }
+
+  private localPointer(e: Entry, ev: PointerEvent, world: THREE.Vector3): FidgetPointer {
+    const s = Math.max(0.001, e.holder.scale.x);
+    return {
+      id: ev.pointerId,
+      x: (world.x - e.pos.x) / s,
+      y: (world.y - e.pos.y) / s,
+      time: ev.timeStamp / 1000,
+      type: (ev.pointerType as FidgetPointer['type']) || 'mouse',
+    };
+  }
+
+  private nearest(world: THREE.Vector3, reach: number) {
+    let best: Entry | null = null;
+    let bestD = Infinity;
+    for (const e of this.entries) {
+      if (!e.inst || e.appear < 0.5) continue;
+      const d = Math.hypot(world.x - e.pos.x, world.y - e.pos.y) / e.inst.radius;
+      if (d < reach && d < bestD) {
+        best = e;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private bindInput() {
+    const c = this.canvas;
+    c.addEventListener('pointerdown', (ev) => {
+      this.sound.wake();
+      const w = this.toWorld(ev.clientX, ev.clientY);
+      if (!w) return;
+      c.setPointerCapture(ev.pointerId);
+      // Generous reach so a quick swipe starting just outside still catches it.
+      const e = this.nearest(w, 1.3);
+      if (e?.inst?.pointerDown(this.localPointer(e, ev, w))) {
+        this.grips.set(ev.pointerId, { kind: 'fidget', entry: e });
+        this.setFocus(e);
+        return;
+      }
+      if (this.unlockedCount() > 1) {
+        this.grips.set(ev.pointerId, { kind: 'pan', lastX: ev.clientX, lastY: ev.clientY, lastT: ev.timeStamp });
+        this.panVel.set(0, 0);
+        this.pinchDist = this.pinchSpan();
+      }
+    });
+
+    c.addEventListener('pointermove', (ev) => {
+      const g = this.grips.get(ev.pointerId);
+      const events = ev.getCoalescedEvents?.() ?? [ev];
+      if (g?.kind === 'fidget') {
+        for (const ce of events.length ? events : [ev]) {
+          const w = this.toWorld(ce.clientX, ce.clientY);
+          if (w) g.entry.inst?.pointerMove(this.localPointer(g.entry, ce, w));
+        }
+        return;
+      }
+      if (g?.kind === 'pan') {
+        const pans = [...this.grips.values()].filter((x) => x.kind === 'pan');
+        if (pans.length >= 2) {
+          g.lastX = ev.clientX;
+          g.lastY = ev.clientY;
+          const span = this.pinchSpan();
+          if (this.pinchDist > 0 && span > 0) {
+            this.zoomTarget = clamp(this.zoomTarget * (span / this.pinchDist), 0.45, 1.6);
+            this.zoom = this.zoomTarget;
+          }
+          this.pinchDist = span;
+          return;
+        }
+        const k = this.worldPerPixel();
+        const dx = (ev.clientX - g.lastX) * k;
+        const dy = (ev.clientY - g.lastY) * k;
+        const dt = Math.max(1, ev.timeStamp - g.lastT) / 1000;
+        this.pan.x -= dx;
+        this.pan.y += dy;
+        this.panVel.set(-dx / dt, dy / dt);
+        g.lastX = ev.clientX;
+        g.lastY = ev.clientY;
+        g.lastT = ev.timeStamp;
+        return;
+      }
+      if (ev.pointerType === 'mouse') {
+        const w = this.toWorld(ev.clientX, ev.clientY);
+        const near = w ? this.nearest(w, 2.4) : null;
+        for (const e of this.entries) {
+          if (!e.inst?.hover) continue;
+          e.inst.hover(e === near && w ? this.localPointer(e, ev, w) : null);
+        }
+      }
+    });
+
+    const end = (ev: PointerEvent) => {
+      const g = this.grips.get(ev.pointerId);
+      this.grips.delete(ev.pointerId);
+      if (g?.kind === 'fidget') {
+        const w = this.toWorld(ev.clientX, ev.clientY) ?? g.entry.pos;
+        g.entry.inst?.pointerUp(this.localPointer(g.entry, ev, w));
+        if (ev.pointerType !== 'mouse') g.entry.inst?.hover?.(null);
+      }
+      if (g?.kind === 'pan' && ev.timeStamp - g.lastT > 60) this.panVel.set(0, 0);
+      this.pinchDist = this.pinchSpan();
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+    c.addEventListener('pointerleave', (ev) => {
+      if (ev.pointerType === 'mouse') this.entries.forEach((e) => e.inst?.hover?.(null));
+    });
+    c.addEventListener(
+      'wheel',
+      (ev) => {
+        ev.preventDefault();
+        if (this.unlockedCount() < 2) return;
+        this.zoomTarget = clamp(this.zoomTarget * Math.exp(-ev.deltaY * 0.0015), 0.45, 1.6);
+      },
+      { passive: false },
+    );
+    // Suppress the long-press menu on touch devices.
+    c.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  }
+
+  private pinchSpan() {
+    const pans = [...this.grips.values()].filter((x) => x.kind === 'pan') as Extract<Grip, { kind: 'pan' }>[];
+    if (pans.length < 2) return 0;
+    return Math.hypot(pans[0].lastX - pans[1].lastX, pans[0].lastY - pans[1].lastY);
+  }
+
+  private worldPerPixel() {
+    const h = 2 * this.camera.position.z * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    return h / this.canvas.clientHeight;
+  }
+
+  // ---------- frame ----------
+
+  private resize() {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private frame() {
+    const now = performance.now() / 1000;
+    const dt = Math.min(1 / 20, now - this.clock);
+    this.clock = now;
+
+    for (const e of this.entries) {
+      if (!e.inst) continue;
+      if (e.appear < 1) {
+        e.appear = Math.min(1, e.appear + dt / 0.9);
+        e.holder.scale.setScalar(Math.max(0.001, easeOutBack(e.appear)));
+      }
+      e.inst.update(dt, now);
+    }
+    for (const e of this.entries) {
+      const s = e.seed;
+      if (!s) continue;
+      const target = e.inst ? 0 : 1;
+      s.fade += (target - s.fade) * Math.min(1, dt * (e.inst ? 6 : 1.5));
+      const breathe = 1 + Math.sin(now * 1.4) * 0.04 + s.progress * 0.25;
+      s.group.scale.setScalar(breathe * (e.inst ? 1 + (1 - s.fade) * 0.8 : 1));
+      s.dotMat.opacity = s.fade * (0.45 + s.progress * 0.4);
+      s.ringMat.opacity = s.fade * 0.6;
+      if (e.inst && s.fade < 0.01) {
+        this.scene.remove(s.group);
+        e.seed = null;
+      }
+    }
+
+    this.updateCamera(dt);
+    this.hud.update(dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateCamera(dt: number) {
+    // Inertial pan, gently pulled back toward the tree.
+    if (![...this.grips.values()].some((g) => g.kind === 'pan')) {
+      this.pan.addScaledVector(this.panVel, dt);
+      this.panVel.multiplyScalar(Math.exp(-dt * 4));
+      const limit = this.treeExtent();
+      const px = this.focus.pos.x + this.pan.x;
+      const py = this.focus.pos.y + this.pan.y;
+      const cx = clamp(px, limit.min.x, limit.max.x);
+      const cy = clamp(py, limit.min.y, limit.max.y);
+      this.pan.x += (cx - px) * Math.min(1, dt * 5);
+      this.pan.y += (cy - py) * Math.min(1, dt * 5);
+    }
+    const tx = this.focus.pos.x + this.pan.x;
+    const ty = this.focus.pos.y + this.pan.y;
+    const follow = 1 - Math.exp(-dt * 3.2);
+    this.camPos.x += (tx - this.camPos.x) * follow;
+    this.camPos.y += (ty - this.camPos.y) * follow;
+    this.zoom += (this.zoomTarget - this.zoom) * (1 - Math.exp(-dt * 8));
+
+    const aspect = this.camera.aspect;
+    const span = VIEW_SPAN / this.zoom;
+    const visH = aspect >= 1 ? span : span / aspect;
+    const dist = visH / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)));
+    // Nudge the view down a little so the counter has room on top.
+    const yNudge = visH * 0.03;
+    this.camera.position.set(this.camPos.x, this.camPos.y + yNudge, dist);
+    this.camera.lookAt(this.camPos.x, this.camPos.y + yNudge, 0);
+
+    this.sun.position.set(this.camPos.x - 3, this.camPos.y + 4, 9);
+    this.sun.target.position.set(this.camPos.x, this.camPos.y, 0);
+    const sc = this.sun.shadow.camera;
+    const half = Math.max(3.5, visH * Math.max(1, aspect) * 0.6);
+    if (sc.right !== half) {
+      sc.left = sc.bottom = -half;
+      sc.right = sc.top = half;
+      sc.updateProjectionMatrix();
+    }
+  }
+
+  private treeExtent() {
+    const box = new THREE.Box2();
+    for (const e of this.entries) if (e.inst || e.seed) box.expandByPoint(new THREE.Vector2(e.pos.x, e.pos.y));
+    return box;
+  }
+
+  private debugPanel() {
+    const el = document.createElement('div');
+    el.className = 'debug';
+    const btn = (label: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = fn;
+      el.appendChild(b);
+    };
+    btn('+50 spins', () => this.onSpins(this.focus, 50));
+    btn('Unlock all', () => {
+      for (const e of this.entries) {
+        if (this.store.isUnlocked(e.def.id)) continue;
+        this.store.unlock(e.def.id);
+        this.spawn(e, false);
+      }
+      this.refreshSeeds();
+      this.applyPalette(false);
+    });
+    btn('Reset', () => {
+      this.store.reset();
+      location.search = '';
+    });
+    document.body.appendChild(el);
+  }
+}
+
+function seedRing(progress: number) {
+  const p = Math.max(0.0001, progress);
+  return new THREE.RingGeometry(0.3, 0.318, 96, 1, Math.PI / 2, -p * Math.PI * 2);
+}
+
+function clamp(v: number, a: number, b: number) {
+  return Math.max(a, Math.min(b, v));
+}
+
+function easeOutBack(t: number) {
+  const c1 = 1.5;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}

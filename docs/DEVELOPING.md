@@ -14,7 +14,8 @@ npm run build     # static output in dist/
 
 Handy URL flags:
 
-- `?debug` shows buttons to add spins, unlock everything, or reset.
+- `?test` is the way to try every fidget: everything is unlocked, a panel lists each fidget (tap one, or use the left/right arrow keys, to jump to it), and nothing is saved, so your real progress is untouched. `?test=dial` opens on a given fidget. "Relock" (`?test&fresh`) starts the throwaway run from zero to try the unlock flow with "+50 spins".
+- `?debug` shows the same panel but acts on your real saved progress.
 - `?reset` clears saved progress.
 
 Pushing to `main` deploys `dist/` to GitHub Pages via `.github/workflows/deploy.yml` (set Pages source to "GitHub Actions" in the repo settings).

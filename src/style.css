@@ -128,13 +128,43 @@ body {
 
 .debug {
   position: fixed;
-  left: 12px;
-  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 52px);
+  width: max-content;
+  max-width: calc(100vw - 24px);
   display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 6px;
+  padding: 8px;
+  border-radius: 14px;
+  background: color-mix(in srgb, white 30%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   font: 12px system-ui, sans-serif;
+  color: #223;
+  user-select: none;
 }
-.debug button { padding: 6px 10px; border-radius: 8px; border: 1px solid #0002; background: #fff8; cursor: pointer; }
+.debug-title { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; opacity: 0.55; }
+.debug-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.debug button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #0002;
+  background: #fff8;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.debug button.locked { opacity: 0.55; border-style: dashed; }
+.debug button.on { background: #223; color: #fff; border-color: #223; opacity: 1; }
+@media (min-width: 720px) {
+  .debug { left: 14px; bottom: 14px; transform: none; align-items: flex-start; max-width: 320px; }
+  .debug-row { justify-content: flex-start; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   :root { transition: none; }

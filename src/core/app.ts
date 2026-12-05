@@ -40,7 +40,8 @@ export class App {
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
   private sun: THREE.DirectionalLight;
   private envMap: THREE.Texture;
-  private store = new Store();
+  private store: Store;
+  private panel: { refresh: () => void } | null = null;
   private sound = new Sound();
   private hud: Hud;
   private entries: Entry[];
@@ -65,7 +66,14 @@ export class App {
     defs: FidgetDefinition[],
   ) {
     const params = new URLSearchParams(location.search);
-    if (params.has('reset')) this.store.reset();
+    // Test mode plays on a throwaway copy of progress that is never saved.
+    const test = params.has('test');
+    this.store = new Store(!test);
+    if (params.has('reset') || (test && params.has('fresh'))) {
+      const muted = this.store.data.muted;
+      this.store.reset();
+      this.store.data.muted = muted;
+    }
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -121,16 +129,18 @@ export class App {
     }
     // Catch up on unlocks earned in a previous version of the tree.
     for (const e of this.entries) this.checkUnlock(e, true);
+    if (test && !params.has('fresh')) for (const e of this.entries) this.store.unlock(e.def.id);
     for (const e of this.entries) if (this.store.isUnlocked(e.def.id)) this.spawn(e, true);
 
-    this.focus = this.entries.find((e) => e.def.id === this.store.data.focus && e.inst) ?? this.entries.find((e) => e.inst)!;
+    const want = (test && params.get('test')) || this.store.data.focus;
+    this.focus = this.entries.find((e) => e.def.id === want && e.inst) ?? this.entries.find((e) => e.inst)!;
     this.camPos.set(this.focus.pos.x, this.focus.pos.y);
     this.applyPalette(true);
     this.hud.setCount(this.store.data.total, true);
     this.refreshSeeds();
 
     this.bindInput();
-    if (params.has('debug')) this.debugPanel();
+    if (test || params.has('debug')) this.debugPanel(test);
 
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(canvas);
@@ -183,6 +193,20 @@ export class App {
     this.panVel.set(0, 0);
     this.store.set('focus', e.def.id);
     this.applyPalette(false);
+    this.panel?.refresh();
+  }
+
+  /** Test helper: unlock a fidget if needed and fly to it. */
+  private jumpTo(e: Entry) {
+    if (!e.inst) {
+      this.store.unlock(e.def.id);
+      this.spawn(e, false);
+      this.refreshSeeds();
+    }
+    this.zoomTarget = 1;
+    this.setFocus(e);
+    this.applyPalette(false);
+    this.panel?.refresh();
   }
 
   private applyPalette(instant: boolean) {
@@ -468,17 +492,47 @@ export class App {
     return box;
   }
 
-  private debugPanel() {
+  /**
+   * Shown with ?test (throwaway progress, everything unlocked) or ?debug (acts on the real save).
+   * Lists every fidget so any one is a tap away; arrow keys step through them.
+   */
+  private debugPanel(test: boolean) {
     const el = document.createElement('div');
     el.className = 'debug';
-    const btn = (label: string, fn: () => void) => {
+    const title = document.createElement('span');
+    title.className = 'debug-title';
+    title.textContent = test ? 'Test mode' : 'Debug (saving)';
+    title.title = test ? 'Progress here is not saved' : 'Changes here affect your real progress';
+    const chips = document.createElement('div');
+    chips.className = 'debug-row';
+    const tools = document.createElement('div');
+    tools.className = 'debug-row';
+    el.append(title, chips, tools);
+
+    const btn = (row: HTMLElement, label: string, fn: () => void) => {
       const b = document.createElement('button');
+      b.type = 'button';
       b.textContent = label;
       b.onclick = fn;
-      el.appendChild(b);
+      // Keep taps on the panel from reaching the canvas underneath.
+      b.onpointerdown = (ev) => ev.stopPropagation();
+      row.appendChild(b);
+      return b;
     };
-    btn('+50 spins', () => this.onSpins(this.focus, 50));
-    btn('Unlock all', () => {
+
+    const chipFor = new Map<Entry, HTMLButtonElement>();
+    this.entries.forEach((e, i) => chipFor.set(e, btn(chips, `${i + 1}. ${e.def.name}`, () => this.jumpTo(e))));
+    this.panel = {
+      refresh: () => {
+        for (const [e, b] of chipFor) {
+          b.classList.toggle('on', e === this.focus);
+          b.classList.toggle('locked', !e.inst);
+        }
+      },
+    };
+
+    btn(tools, '+50 spins', () => this.onSpins(this.focus, 50));
+    btn(tools, 'Unlock all', () => {
       for (const e of this.entries) {
         if (this.store.isUnlocked(e.def.id)) continue;
         this.store.unlock(e.def.id);
@@ -486,12 +540,27 @@ export class App {
       }
       this.refreshSeeds();
       this.applyPalette(false);
+      this.panel?.refresh();
     });
-    btn('Reset', () => {
-      this.store.reset();
-      location.search = '';
+    if (test) {
+      btn(tools, 'Relock', () => (location.search = '?test&fresh'));
+      btn(tools, 'Exit', () => (location.search = ''));
+    } else {
+      btn(tools, 'Reset', () => {
+        this.store.reset();
+        location.search = '';
+      });
+    }
+
+    addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      const i = this.entries.indexOf(this.focus);
+      const n = this.entries.length;
+      this.jumpTo(this.entries[(i + (ev.key === 'ArrowRight' ? 1 : -1) + n) % n]);
     });
+
     document.body.appendChild(el);
+    this.panel.refresh();
   }
 }
 

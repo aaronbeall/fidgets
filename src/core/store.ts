@@ -18,7 +18,10 @@ export class Store {
   private dirty = false;
   private listeners = new Set<() => void>();
 
-  constructor() {
+  /**
+   * @param persist false keeps progress in memory only (test mode), so the real save is never touched.
+   */
+  constructor(private persist = true) {
     this.data = blank();
     try {
       const raw = localStorage.getItem(KEY);
@@ -77,7 +80,7 @@ export class Store {
   }
 
   flush() {
-    if (!this.dirty) return;
+    if (!this.dirty || !this.persist) return;
     this.dirty = false;
     try {
       localStorage.setItem(KEY, JSON.stringify(this.data));

@@ -37,6 +37,10 @@ src/
     shapes.ts   outlines from SDFs or polar functions, bevelled slabs, rings
     gears.ts    gear outlines and twisted (herringbone) extrusions
     print.ts    3D-printed look: layer lines, raster lines, squished first layer
+    post.ts     background gradient, soft bloom (only when something glows), adaptive quality
+    particles.ts  CPU particles in fixed substeps drawn as one Points call (glitter, sparks)
+    trails.ts   fading ribbons that follow a moving point (pen lines, comet tails)
+    holo.ts     spectrum colours, diffraction-grating shader patch, rainbow halo texture
     audio.ts    synthesized ticks, pops, rings and hums (no audio files)
     store.ts    saved progress
   fidgets/
@@ -78,6 +82,10 @@ fractions. Current units:
 | Silk Ribbon | 1 loop of the held point around the ribbon |
 | Chainmail | 3 units dragged, plus 1 per big fling |
 | Flexi Snake | 1 full turn of its heading (a coil) |
+| Holo Disc, Disco Ball, Prism, Kaleidoscope, Lithophane | 1 turn |
+| Glitter Globe | 1 big back-and-forth shake (scaled by how hard), taps 0.1 |
+| Spirograph | 1 lap of the wheel around the ring |
+| Silk Dragon | uncurling and coiling back up (1.5 turns of total joint bend) |
 
 Check pacing in Node before shipping a fidget: drive it with a scripted gesture and count.
 
@@ -87,10 +95,10 @@ Check pacing in Node before shipping a fidget: drive it with a scripted gesture 
    - `position`: where it sits in the tree, in slots (one slot is 2.6 world units). Use `place(branch, tier, side)`.
    - `unlock: { after: 'parent-id', spins: N }`: unlocks once the parent has been spun N times. Use `mainUnlock` / `sideUnlock`.
    - `palette`: background colors the canvas drifts to while it is focused.
-   - `create(ctx)`: build a three.js object around the origin facing +z (about 1 unit radius) and return the instance: `update`, `pointerDown/Move/Up`, optional `hover`, `radius`, and `energy()`.
+   - `create(ctx)`: build a three.js object around the origin facing +z (about 1 unit radius) and return the instance: `update`, `pointerDown/Move/Up`, optional `hover`, `radius`, `energy()`, and optional `glow()` (0..1, how much bloom it wants; only colours brighter than white bloom).
 2. Add it to `FIDGETS` in `src/fidgets/index.ts`.
 
-Pointers arrive in the fidget's local plane (world units, y up), with coalesced events for smooth input. Each pointer also carries its camera `ray`, so 3D fidgets can pick parts precisely (`core/pick.ts`). Call `ctx.addSpins(n)` whenever it completes a "spin", however your fidget defines one. `Rotor` and `Tilt` cover the common feel; anything else is up to the fidget, including custom shaders or post effects.
+Pointers arrive in the fidget's local plane (world units, y up), with coalesced events for smooth input. Each pointer also carries its camera `ray`, so 3D fidgets can pick parts precisely (`core/pick.ts`). Call `ctx.addSpins(n)` whenever it completes a "spin", however your fidget defines one. Anything that reaches across the screen (light beams, spilled glow, projected flecks) should only run at full strength while `ctx.isFocused()`, and soften when `ctx.reducedMotion` is set. `ctx.renderer` is there for fidgets that draw into a render target (Kaleidoscope). `Rotor` and `Tilt` cover the common feel; anything else is up to the fidget, including custom shaders or post effects.
 
 ## Testing physics in Node
 

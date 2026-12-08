@@ -17,6 +17,14 @@ import { sandGarden } from './sand-garden';
 import { silkRibbon } from './silk-ribbon';
 import { chainmail } from './chainmail';
 import { flexiSnake } from './flexi-snake';
+import { holoDisc } from './holo-disc';
+import { discoBall } from './disco-ball';
+import { glitterGlobe } from './glitter-globe';
+import { prism } from './prism';
+import { spirograph } from './spirograph';
+import { kaleidoscope } from './kaleidoscope';
+import { silkDragon } from './silk-dragon';
+import { lithophane } from './lithophane';
 
 /**
  * Every fidget in the tree. The first one with no `unlock` is the starting fidget.
@@ -45,4 +53,13 @@ export const FIDGETS: FidgetDefinition[] = [
   silkRibbon,
   chainmail,
   flexiSnake,
+  // Tier 3: light and dazzle
+  holoDisc,
+  discoBall,
+  glitterGlobe,
+  prism,
+  spirograph,
+  kaleidoscope,
+  silkDragon,
+  lithophane,
 ];

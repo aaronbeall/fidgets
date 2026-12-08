@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Sound } from './audio';
 import { Store } from './store';
+import { Post } from './post';
 import { radialTexture } from './shapes';
 import type { FidgetDefinition, FidgetInstance, FidgetPointer } from './types';
 import { Hud } from '../ui/hud';
@@ -49,6 +50,8 @@ export class App {
   private entries: Entry[];
   private focus: Entry;
   private clock = performance.now() / 1000;
+  private post: Post;
+  private reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // Camera rig
   private camPos = new THREE.Vector2();
@@ -100,6 +103,8 @@ export class App {
     sc.near = 1;
     sc.far = 30;
     this.scene.add(this.sun, this.sun.target);
+
+    this.post = new Post(this.renderer, this.scene, this.camera);
 
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.13 }));
     ground.position.z = -0.32;
@@ -162,6 +167,8 @@ export class App {
       haptic: (ms) => {
         if ('vibrate' in navigator) navigator.vibrate?.(ms);
       },
+      isFocused: () => this.focus === e,
+      reducedMotion: this.reducedMotion,
       addSpins: (n) => {
         // Whole spins go to the counter; fractions wait until they add up.
         e.partial += n;
@@ -241,6 +248,7 @@ export class App {
     s.setProperty('--bg-top', p.bgTop);
     s.setProperty('--bg-bottom', p.bgBottom);
     s.setProperty('--ink', p.ink);
+    this.post.setPalette(p.bgTop, p.bgBottom, instant);
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', p.bgTop);
     this.hud.setName(this.unlockedCount() > 1 ? this.focus.def.name : '');
     if (instant) requestAnimationFrame(() => document.documentElement.classList.remove('no-transition'));
@@ -441,13 +449,15 @@ export class App {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     this.renderer.setSize(w, h, false);
+    this.post.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
   private frame() {
     const now = performance.now() / 1000;
-    const dt = Math.min(1 / 20, now - this.clock);
+    const frameDt = now - this.clock;
+    const dt = Math.min(1 / 20, frameDt);
     this.clock = now;
 
     for (const e of this.entries) {
@@ -475,7 +485,14 @@ export class App {
 
     this.updateCamera(dt);
     this.hud.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    // Bloom follows whatever glowing fidget is in view (the focused one counts double).
+    let glow = 0;
+    for (const e of this.entries) {
+      if (!e.inst?.glow) continue;
+      const d = Math.hypot(e.pos.x - this.camPos.x, e.pos.y - this.camPos.y);
+      glow = Math.max(glow, e.inst.glow() * (e === this.focus ? 1 : 0.6) * Math.max(0, 1 - d / 6));
+    }
+    this.post.render(dt, glow, frameDt);
   }
 
   private updateCamera(dt: number) {

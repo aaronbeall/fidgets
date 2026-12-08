@@ -35,6 +35,10 @@ export interface FidgetContext {
   sound: Sound;
   /** Short vibration on devices that support it. */
   haptic(ms: number): void;
+  /** True while this fidget is the focused one. Screen-wide effects should only run then. */
+  isFocused(): boolean;
+  /** The visitor asked for less motion: soften screen effects. */
+  reducedMotion: boolean;
 }
 
 /** A live fidget in the scene. */
@@ -45,6 +49,8 @@ export interface FidgetInstance {
   radius: number;
   /** 0..1 "how excited is it right now", used for ambient effects. */
   energy(): number;
+  /** 0..1 how much soft bloom it wants right now (only things brighter than white glow). */
+  glow?(): number;
   update(dt: number, time: number): void;
   /** Return true to capture this pointer until pointerUp. */
   pointerDown(p: FidgetPointer): boolean;

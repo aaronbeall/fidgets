@@ -29,6 +29,14 @@ import { hueWheel } from './hue-wheel';
 import { vortex } from './vortex';
 import { twistVase } from './twist-vase';
 import { gyroid } from './gyroid';
+import { flintWheel } from './flint-wheel';
+import { firePoi } from './fire-poi';
+import { plasmaGlobe } from './plasma-globe';
+import { frostPane } from './frost-pane';
+import { comet } from './comet';
+import { aurora } from './aurora';
+import { hotEnd } from './hot-end';
+import { glowFilament } from './glow-filament';
 import { ripplePond } from './ripple-pond';
 import { ferrofluid } from './ferrofluid';
 import { liquidChrome } from './liquid-chrome';
@@ -79,4 +87,13 @@ export const FIDGETS: FidgetDefinition[] = [
   lavaLamp,
   twistVase,
   gyroid,
+  // Tier 5: elemental
+  flintWheel,
+  firePoi,
+  plasmaGlobe,
+  frostPane,
+  comet,
+  aurora,
+  hotEnd,
+  glowFilament,
 ];

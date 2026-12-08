@@ -41,6 +41,7 @@ src/
     particles.ts  CPU particles in fixed substeps drawn as one Points call (glitter, sparks)
     trails.ts   fading ribbons that follow a moving point (pen lines, comet tails)
     holo.ts     spectrum colours, diffraction-grating shader patch, rainbow halo texture
+    glow.ts     shared soft round texture for additive glow sprites (flames, flashes)
     audio.ts    synthesized ticks, pops, rings and hums (no audio files)
     store.ts    saved progress
   fidgets/
@@ -93,6 +94,13 @@ fractions. Current units:
 | Lava Lamp | 3 blob cycles (a blob going from the bottom to the top) |
 | Twist Vase | 1 turn of spin plus twist |
 | Gyroid | 1 turn of tumbling |
+| Flint Wheel, Glow Filament | 1 turn |
+| Fire Poi | 1 loop of the poi round the hand (averaged over both) |
+| Plasma Globe | 1.5 s of fingertip contact (per finger) |
+| Frost Pane | 3% of the window's frost regrown |
+| Comet | 1 orbit of the planet |
+| Aurora | 1 full sweep across the sky band (80% of its width) |
+| Hot End | 1 unit of extruded path (about one hand-sized loop) |
 
 Check pacing in Node before shipping a fidget: drive it with a scripted gesture and count.
 

@@ -97,6 +97,11 @@ export class Trail {
     this.n = Math.min(this.o.length, this.n + 1);
   }
 
+  /** Change the brightness multiplier (e.g. a glow that fades). */
+  setIntensity(v: number) {
+    this.o.intensity = v;
+  }
+
   /** Break the line (e.g. when the pen lifts): the next push starts fresh. */
   clear() {
     this.n = 0;

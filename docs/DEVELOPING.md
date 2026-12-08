@@ -27,25 +27,66 @@ src/
   core/
     app.ts      renderer, camera rig, pointer routing, unlocks, seeds
     types.ts    the FidgetDefinition / FidgetInstance contract
+    layout.ts   where every fidget sits in the tree, and the unlock thresholds per tier
     rotor.ts    grab-drag-flick rotation physics (finger = slipping spring)
     tilt.ts     springy hover/press tilt with spin wobble
+    plate.ts    a flat rigid body you slide and twist with fingers (Moiré Slide)
+    pbd.ts      position-based particles: the spring mesh and linked bodies (chains, soft things)
+    pick.ts     raycast a pointer at parts of a 3D fidget, or onto a tilted plane
     shapes.ts   outlines from SDFs or polar functions, bevelled slabs, rings
-    audio.ts    synthesized ticks, chimes and hums (no audio files)
+    gears.ts    gear outlines and twisted (herringbone) extrusions
+    print.ts    3D-printed look: layer lines, raster lines, squished first layer
+    audio.ts    synthesized ticks, pops, rings and hums (no audio files)
     store.ts    saved progress
   fidgets/
-    index.ts    the list of fidgets
-    classic.ts  three-lobed spinner (starting fidget)
-    dial.ts     detented clicky knob (unlocks after 150 Classic spins)
+    index.ts    the list of fidgets, tier by tier
+    <name>.ts   one file per fidget
   ui/hud.ts     counter, name, mute, toasts
 ```
+
+### The tree
+
+The lineup has four branches, each built around one kind of hand motion, climbing six tiers
+from calm geometry to fidgets that bend the whole screen: Turn (up and right), Touch (up and left),
+Flow (down and right) and Print (down and left). `place(branch, tier, side)` in `core/layout.ts`
+gives every fidget its spot, so the tree spirals out from Classic without hand-placed coordinates.
+A tier's main fidget unlocks at `TIER_SPINS[tier]` spins of the one before it (150, 250, 400, 600,
+800, 1000); its side fidgets need half that on the main fidget (`mainUnlock` / `sideUnlock`).
+
+### What counts as a spin
+
+Each fidget reports spins in its own unit, tuned so that a minute of steady play earns roughly
+40 to 150 spins whatever you are playing with (Classic is the yardstick). `addSpins` accepts
+fractions. Current units:
+
+| Fidget | 1 spin |
+| --- | --- |
+| Classic, Dial, Gear Ring | 1 turn |
+| Ring Stack | 1 turn of any ring |
+| Bubble Pop | 3 pops |
+| Worry Stone | about one small rubbing circle (2.2 units of rubbing) |
+| Bead Loop | 1 lap of the strand (average over all beads) |
+| Moiré Slide | 1 turn of the top plate |
+| Cradle | 4 clacks |
+| Link Chain | 1 loop of the held end around the chain |
+
+Check pacing in Node before shipping a fidget: drive it with a scripted gesture and count.
 
 ## Adding a fidget
 
 1. Create `src/fidgets/<name>.ts` exporting a `FidgetDefinition`:
-   - `position`: where it sits in the tree, in slots (one slot is 2.6 world units). The tree has no drawn connections, so place children near their parent.
-   - `unlock: { after: 'parent-id', spins: N }`: unlocks once the parent has been spun N times.
+   - `position`: where it sits in the tree, in slots (one slot is 2.6 world units). Use `place(branch, tier, side)`.
+   - `unlock: { after: 'parent-id', spins: N }`: unlocks once the parent has been spun N times. Use `mainUnlock` / `sideUnlock`.
    - `palette`: background colors the canvas drifts to while it is focused.
    - `create(ctx)`: build a three.js object around the origin facing +z (about 1 unit radius) and return the instance: `update`, `pointerDown/Move/Up`, optional `hover`, `radius`, and `energy()`.
 2. Add it to `FIDGETS` in `src/fidgets/index.ts`.
 
-Pointers arrive in the fidget's local plane (world units, y up), with coalesced events for smooth input. Call `ctx.addSpins(n)` whenever it completes a "spin", however your fidget defines one. `Rotor` and `Tilt` cover the common feel; anything else is up to the fidget, including custom shaders or post effects.
+Pointers arrive in the fidget's local plane (world units, y up), with coalesced events for smooth input. Each pointer also carries its camera `ray`, so 3D fidgets can pick parts precisely (`core/pick.ts`). Call `ctx.addSpins(n)` whenever it completes a "spin", however your fidget defines one. `Rotor` and `Tilt` cover the common feel; anything else is up to the fidget, including custom shaders or post effects.
+
+## Testing physics in Node
+
+Headless Chromium renders through SwiftShader at a few frames per second, so timing screenshots
+says little about feel. Physics classes (`Rotor`, `Plate`, `Particles`, and sims like `CradleSim`
+or `BeadStrand`) have no DOM dependency; run them, or a whole fidget with a stub context, with
+Node's type stripping (`node --experimental-transform-types`) plus a tiny resolve hook that adds
+`.ts` to extensionless imports.

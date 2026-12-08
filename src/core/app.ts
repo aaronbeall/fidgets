@@ -19,6 +19,8 @@ interface Entry {
   inst: FidgetInstance | null;
   appear: number;
   seed: Seed | null;
+  /** Fractional spins not yet counted (fidgets may report e.g. 1/12 per bubble). */
+  partial: number;
 }
 
 interface Seed {
@@ -121,6 +123,7 @@ export class App {
       inst: null,
       appear: 0,
       seed: null,
+      partial: 0,
     }));
     for (const e of this.entries) {
       e.holder.position.copy(e.pos);
@@ -158,7 +161,14 @@ export class App {
       haptic: (ms) => {
         if ('vibrate' in navigator) navigator.vibrate?.(ms);
       },
-      addSpins: (n) => this.onSpins(e, n),
+      addSpins: (n) => {
+        // Whole spins go to the counter; fractions wait until they add up.
+        e.partial += n;
+        const whole = Math.floor(e.partial + 1e-6);
+        if (whole <= 0) return;
+        e.partial -= whole;
+        this.onSpins(e, whole);
+      },
     });
     e.holder.add(e.inst.object);
     e.appear = instant ? 1 : 0;
@@ -168,22 +178,36 @@ export class App {
   private onSpins(e: Entry, n: number) {
     this.store.addSpins(e.def.id, n);
     this.hud.setCount(this.store.data.total);
+    const fresh: Entry[] = [];
     for (const other of this.entries) {
-      if (other.def.unlock?.after === e.def.id) this.checkUnlock(other, false);
+      if (other.def.unlock?.after === e.def.id && this.checkUnlock(other, false)) fresh.push(other);
     }
     this.refreshSeeds();
+    if (!fresh.length) return;
+    // Several can open at once (Classic opens four branches): grow them in one by one.
+    fresh.forEach((f, i) =>
+      setTimeout(() => {
+        this.spawn(f, false);
+        this.sound.chime();
+      }, i * 420),
+    );
+    if (fresh.length === 1) {
+      this.hud.toast(`${fresh[0].def.name} unlocked`);
+      setTimeout(() => this.setFocus(fresh[0]), 900);
+    } else {
+      this.hud.toast(fresh.length === 2 ? `${fresh[0].def.name} and ${fresh[1].def.name} unlocked` : `${fresh.length} new fidgets unlocked`);
+      // Pull back so the new ones are in view around this one.
+      this.zoomTarget = Math.min(this.zoomTarget, 0.6);
+    }
   }
 
+  /** Unlock if its rule is met. Returns true if it just unlocked. */
   private checkUnlock(e: Entry, silent: boolean) {
     const u = e.def.unlock;
-    if (!u || this.store.isUnlocked(e.def.id)) return;
-    if (!this.store.isUnlocked(u.after) || this.store.spinsOf(u.after) < u.spins) return;
+    if (!u || this.store.isUnlocked(e.def.id)) return false;
+    if (!this.store.isUnlocked(u.after) || this.store.spinsOf(u.after) < u.spins) return false;
     this.store.unlock(e.def.id);
-    if (silent) return;
-    this.spawn(e, false);
-    this.sound.chime();
-    this.hud.toast(`${e.def.name} unlocked`);
-    setTimeout(() => this.setFocus(e), 900);
+    return !silent;
   }
 
   private setFocus(e: Entry) {
@@ -274,12 +298,18 @@ export class App {
 
   private localPointer(e: Entry, ev: PointerEvent, world: THREE.Vector3): FidgetPointer {
     const s = Math.max(0.001, e.holder.scale.x);
+    // toWorld() just aimed the raycaster through this pointer.
+    const r = this.raycaster.ray;
     return {
       id: ev.pointerId,
       x: (world.x - e.pos.x) / s,
       y: (world.y - e.pos.y) / s,
       time: ev.timeStamp / 1000,
       type: (ev.pointerType as FidgetPointer['type']) || 'mouse',
+      ray: {
+        origin: [(r.origin.x - e.pos.x) / s, (r.origin.y - e.pos.y) / s, (r.origin.z - e.pos.z) / s],
+        dir: [r.direction.x, r.direction.y, r.direction.z],
+      },
     };
   }
 

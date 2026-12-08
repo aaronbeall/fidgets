@@ -1,10 +1,31 @@
 import type { FidgetDefinition } from '../core/types';
 import { classic } from './classic';
 import { dial } from './dial';
+import { ringStack } from './ring-stack';
+import { bubblePop } from './bubble-pop';
+import { worryStone } from './worry-stone';
+import { beadLoop } from './bead-loop';
+import { moireSlide } from './moire-slide';
+import { cradle } from './cradle';
+import { gearRing } from './gear-ring';
+import { linkChain } from './link-chain';
 
 /**
  * Every fidget in the tree. The first one with no `unlock` is the starting fidget.
  * To add a new one: create a file in this folder exporting a FidgetDefinition,
- * give it a `position` and an `unlock` rule, and list it here.
+ * give it a `position` (see core/layout.ts) and an `unlock` rule, and list it here.
+ * Order here is the order of the test panel: tier by tier, Turn, Touch, Flow, Print.
  */
-export const FIDGETS: FidgetDefinition[] = [classic, dial];
+export const FIDGETS: FidgetDefinition[] = [
+  classic,
+  // Tier 1: calm geometry
+  dial,
+  ringStack,
+  bubblePop,
+  worryStone,
+  beadLoop,
+  moireSlide,
+  cradle,
+  gearRing,
+  linkChain,
+];

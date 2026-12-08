@@ -63,40 +63,62 @@ export class Rotor {
   }
 
   grab(p: FidgetPointer) {
-    if (this.held) return false;
-    this.held = true;
-    this.pointerId = p.id;
+    if (!this.grabBy(p.id, p.time, smoothstep(this.o.deadRadius * 0.4, this.o.deadRadius, Math.hypot(p.x, p.y)))) return false;
     this.lastRaw = Math.atan2(p.y, p.x);
-    this.pointerAngle = 0;
-    this.pointerVel = this.velocity;
-    this.lastTime = p.time;
-    this.offset = this.angle;
-    this.leverage = smoothstep(this.o.deadRadius * 0.4, this.o.deadRadius, Math.hypot(p.x, p.y));
     return true;
   }
 
   move(p: FidgetPointer) {
     if (!this.held || p.id !== this.pointerId) return;
     const raw = Math.atan2(p.y, p.x);
-    const r = Math.hypot(p.x, p.y);
-    const lev = smoothstep(this.o.deadRadius * 0.4, this.o.deadRadius, r);
-    const d = wrap(raw - this.lastRaw) * lev;
+    const lev = smoothstep(this.o.deadRadius * 0.4, this.o.deadRadius, Math.hypot(p.x, p.y));
+    const d = wrap(raw - this.lastRaw);
     this.lastRaw = raw;
+    this.moveBy(p.id, d * lev, p.time, lev);
+  }
+
+  /**
+   * Grab with a custom drag mapping (e.g. a ring turning on a tilted axis).
+   * Pair with `moveBy`, which takes the angle the finger moved since the last call.
+   */
+  grabBy(id: number, time: number, leverage = 1) {
+    if (this.held) return false;
+    this.held = true;
+    this.pointerId = id;
+    this.pointerAngle = 0;
+    this.pointerVel = this.velocity;
+    this.lastTime = time;
+    this.offset = this.angle;
+    this.leverage = leverage;
+    return true;
+  }
+
+  moveBy(id: number, d: number, time: number, leverage = 1) {
+    if (!this.held || id !== this.pointerId) return;
     this.pointerAngle += d;
-    const dt = Math.max(1e-3, p.time - this.lastTime);
-    this.lastTime = p.time;
+    const dt = Math.max(1e-3, time - this.lastTime);
+    this.lastTime = time;
     // Smooth the pointer's angular velocity over ~25ms.
     const k = 1 - Math.exp(-dt / 0.025);
     this.pointerVel += (d / dt - this.pointerVel) * k;
-    this.leverage = lev;
+    this.leverage = leverage;
   }
 
   release(p: FidgetPointer) {
-    if (!this.held || p.id !== this.pointerId) return;
+    this.releaseBy(p.id, p.time);
+  }
+
+  releaseBy(id: number, time: number) {
+    if (!this.held || id !== this.pointerId) return;
     this.held = false;
     this.pointerId = -1;
     // If the pointer stopped a moment before lifting, don't fling.
-    if (p.time - this.lastTime > 0.08) this.pointerVel = 0;
+    if (time - this.lastTime > 0.08) this.pointerVel = 0;
+  }
+
+  /** Spin it by hand from code (e.g. a coupled neighbour), in rad/s. */
+  push(dv: number) {
+    this.velocity += dv;
   }
 
   /** Advance physics. Returns whole revolutions completed this frame. */

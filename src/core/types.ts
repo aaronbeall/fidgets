@@ -12,13 +12,21 @@ export interface FidgetPointer {
   /** seconds, monotonic */
   time: number;
   type: 'mouse' | 'touch' | 'pen';
+  /**
+   * The camera ray through the pointer, in the same local frame (origin, then direction).
+   * Use it to pick parts of a 3D fidget precisely; `x`/`y` is where it meets the z = 0 plane.
+   */
+  ray: { origin: [number, number, number]; dir: [number, number, number] };
 }
 
 /** Everything the app hands to a fidget when it is created. */
 export interface FidgetContext {
   /** Environment map for shiny materials. */
   envMap: THREE.Texture;
-  /** Report whole rotations (or the fidget's equivalent unit of "spin"). */
+  /**
+   * Report rotations (or the fidget's equivalent unit of "spin"). Fractions are fine:
+   * a fidget where 12 pops make a spin can call addSpins(1 / 12) per pop.
+   */
   addSpins(count: number): void;
   sound: Sound;
   /** Short vibration on devices that support it. */

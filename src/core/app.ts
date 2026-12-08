@@ -492,7 +492,38 @@ export class App {
       const d = Math.hypot(e.pos.x - this.camPos.x, e.pos.y - this.camPos.y);
       glow = Math.max(glow, e.inst.glow() * (e === this.focus ? 1 : 0.6) * Math.max(0, 1 - d / 6));
     }
+    this.applyScreen();
     this.post.render(dt, glow, frameDt);
+  }
+
+  private screenCenter = new THREE.Vector2();
+  private screenProbe = new THREE.Vector3();
+
+  /** Hand the strongest nearby screen effect (normally the focused fidget's) to the post stack. */
+  private applyScreen() {
+    let best: Entry | null = null;
+    let bestAmount = 0;
+    for (const e of this.entries) {
+      const fx = e.inst?.screen;
+      if (!fx) continue;
+      const d = Math.hypot(e.pos.x - this.camPos.x, e.pos.y - this.camPos.y);
+      const near = Math.max(0, 1 - d / 3);
+      const a = Math.min(1, Math.max(0, fx.amount())) * near * (this.reducedMotion ? 0.35 : 1);
+      if (a > bestAmount) {
+        bestAmount = a;
+        best = e;
+      }
+    }
+    if (!best) {
+      this.post.setScreen(null, this.screenCenter, 0, 0);
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    const p = this.screenProbe.copy(best.pos).project(this.camera);
+    this.screenCenter.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
+    const up = this.screenProbe.copy(best.pos).add(new THREE.Vector3(0, 1, 0)).project(this.camera);
+    const scale = Math.abs(up.y * 0.5 + 0.5 - this.screenCenter.y);
+    this.post.setScreen(best.inst!.screen!, this.screenCenter, scale, bestAmount);
   }
 
   private updateCamera(dt: number) {

@@ -25,6 +25,11 @@ import { spirograph } from './spirograph';
 import { kaleidoscope } from './kaleidoscope';
 import { silkDragon } from './silk-dragon';
 import { lithophane } from './lithophane';
+import { hueWheel } from './hue-wheel';
+import { vortex } from './vortex';
+import { twistVase } from './twist-vase';
+import { ripplePond } from './ripple-pond';
+import { ferrofluid } from './ferrofluid';
 
 /**
  * Every fidget in the tree. The first one with no `unlock` is the starting fidget.
@@ -62,4 +67,10 @@ export const FIDGETS: FidgetDefinition[] = [
   kaleidoscope,
   silkDragon,
   lithophane,
+  // Tier 4: shader warps and colour
+  hueWheel,
+  vortex,
+  ripplePond,
+  ferrofluid,
+  twistVase,
 ];

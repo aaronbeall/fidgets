@@ -56,6 +56,11 @@ export interface FidgetInstance {
   pointerDown(p: FidgetPointer): boolean;
   pointerMove(p: FidgetPointer): void;
   pointerUp(p: FidgetPointer): void;
+  /**
+   * A full-screen effect this fidget drives while it is focused (tier 4 on): a warp, a tint,
+   * a refraction. See core/post.ts for what the shader gets. Created once, read every frame.
+   */
+  screen?: ScreenEffect;
   /** Hover position (mouse only) or null when the pointer leaves. */
   hover?(p: FidgetPointer | null): void;
   dispose?(): void;
@@ -71,4 +76,25 @@ export interface FidgetDefinition {
   /** Calm background colors (top, bottom) the canvas drifts to when this fidget is focused. */
   palette: { bgTop: string; bgBottom: string; ink: string };
   create(ctx: FidgetContext): FidgetInstance;
+}
+
+/**
+ * A full-screen pass written as a GLSL snippet. It runs after the scene renders (and before
+ * bloom), only while its fidget is focused and `amount()` is above zero.
+ *
+ * The snippet sees: `tDiffuse` (the rendered screen), `vUv` (0..1), and uniforms
+ * `uAmount` (0..1, already softened for reduced motion), `uCenter` (the fidget's center in uv),
+ * `uAspect` (width / height), `uScale` (one world unit in uv-y at the fidget), `uTime` (seconds).
+ * Helpers: `vec2 toLocal(vec2 uv)` gives world units from the fidget center (y up, aspect
+ * corrected) and `vec2 toUv(vec2 local)` maps back.
+ * `main` must set `vec4 color`.
+ */
+export interface ScreenEffect {
+  /** Uniform and function declarations. */
+  head?: string;
+  /** Body of main(): read `vUv`, write `color`. */
+  main: string;
+  uniforms?: Record<string, { value: unknown }>;
+  /** How strong right now, 0..1. At 0 the pass is skipped. */
+  amount(): number;
 }

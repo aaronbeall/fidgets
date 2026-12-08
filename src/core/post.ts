@@ -3,6 +3,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import type { ScreenEffect } from './types';
 
 /**
  * The calm canvas and everything drawn after the scene.
@@ -25,6 +27,9 @@ export class Post {
   /** 2 = full, 1 = reduced, 0 = off (device can't keep up). */
   private quality = 2;
   private size = new THREE.Vector2(1, 1);
+  private screenPasses = new Map<ScreenEffect, ShaderPass>();
+  private activePass: ShaderPass | null = null;
+  private time = 0;
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -65,6 +70,7 @@ export class Post {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(renderer, target);
     this.composer.addPass(new RenderPass(scene, camera));
+    // (Screen effects are inserted here, between the scene and bloom.)
     // Threshold above 1: only things deliberately brighter than white (emissive, additive light) glow.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0, 0.55, 0.92);
     this.composer.addPass(this.bloom);
@@ -96,28 +102,101 @@ export class Post {
   }
 
   /**
+   * Set (or clear) the screen effect for this frame. `center` is the fidget's center in uv,
+   * `scale` one world unit in uv-y there, `amount` its strength.
+   */
+  setScreen(effect: ScreenEffect | null, center: THREE.Vector2, scale: number, amount: number) {
+    let pass: ShaderPass | null = null;
+    if (effect && amount > 0.001) {
+      pass = this.screenPasses.get(effect) ?? null;
+      if (!pass) {
+        pass = new ShaderPass(screenShader(effect));
+        this.screenPasses.set(effect, pass);
+        this.composer.insertPass(pass, 1);
+      }
+      const u = pass.uniforms;
+      // ShaderPass cloned the uniforms; copy the effect's live values across.
+      if (effect.uniforms) for (const k in effect.uniforms) u[k].value = effect.uniforms[k].value;
+      u.uAmount.value = amount;
+      (u.uCenter.value as THREE.Vector2).copy(center);
+      u.uAspect.value = this.size.x / Math.max(1, this.size.y);
+      u.uScale.value = scale;
+      u.uTime.value = this.time;
+    }
+    for (const p of this.screenPasses.values()) p.enabled = p === pass;
+    this.activePass = pass;
+  }
+
+  /** Forget a fidget's screen effect (when it is removed). */
+  dropScreen(effect: ScreenEffect) {
+    const pass = this.screenPasses.get(effect);
+    if (!pass) return;
+    this.composer.removePass(pass);
+    pass.dispose();
+    this.screenPasses.delete(effect);
+  }
+
+  /**
    * Draw a frame. `glow` 0..1 is how much bloom the focused/visible fidgets want right now.
    * `frameDt` is the real frame time, used to back off on slow devices.
    */
   render(dt: number, glow: number, frameDt: number) {
+    this.time += dt;
     const k = 1 - Math.exp(-dt / 0.45);
     this.bgTop.lerp(this.wantTop, k);
     this.bgBottom.lerp(this.wantBottom, k);
 
     this.bloomAmount += (glow - this.bloomAmount) * Math.min(1, dt * 4);
     const blooming = this.quality > 0 && this.bloomAmount > 0.01;
-    if (blooming) {
+    this.bloom.enabled = blooming;
+    if (blooming || this.activePass) {
       // Back off if we're consistently slower than ~40 fps while blooming.
-      this.slowTime = frameDt > 1 / 40 ? this.slowTime + frameDt : Math.max(0, this.slowTime - frameDt * 0.5);
+      if (blooming) this.slowTime = frameDt > 1 / 40 ? this.slowTime + frameDt : Math.max(0, this.slowTime - frameDt * 0.5);
       if (this.slowTime > 2) {
         this.slowTime = 0;
         this.quality--;
         this.applyQuality();
       }
-      this.bloom.strength = this.bloomAmount * 0.9;
+      if (blooming) this.bloom.strength = this.bloomAmount * 0.9;
       this.composer.render(dt);
     } else {
       this.renderer.render(this.scene, this.camera);
     }
   }
+}
+
+function screenShader(e: ScreenEffect) {
+  return {
+    uniforms: {
+      tDiffuse: { value: null },
+      uAmount: { value: 0 },
+      uCenter: { value: new THREE.Vector2(0.5, 0.5) },
+      uAspect: { value: 1 },
+      uScale: { value: 0.1 },
+      uTime: { value: 0 },
+      ...(e.uniforms ?? {}),
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tDiffuse;
+      uniform float uAmount;
+      uniform vec2 uCenter;
+      uniform float uAspect;
+      uniform float uScale;
+      uniform float uTime;
+      varying vec2 vUv;
+      vec2 toLocal(vec2 uv) { return vec2((uv.x - uCenter.x) * uAspect, uv.y - uCenter.y) / uScale; }
+      vec2 toUv(vec2 l) { return vec2(l.x * uScale / uAspect, l.y * uScale) + uCenter; }
+      ${e.head ?? ''}
+      void main() {
+        vec4 color = vec4(0.0);
+        ${e.main}
+        gl_FragColor = color;
+      }`,
+  };
 }

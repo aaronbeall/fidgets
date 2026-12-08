@@ -14,7 +14,7 @@ npm run build     # static output in dist/
 
 Handy URL flags:
 
-- `?test` is the way to try every fidget: everything is unlocked, a panel lists each fidget (tap one, or use the left/right arrow keys, to jump to it), and nothing is saved, so your real progress is untouched. `?test=dial` opens on a given fidget. "Relock" (`?test&fresh`) starts the throwaway run from zero to try the unlock flow with "+50 spins".
+- `?test` is the way to try every fidget: everything is unlocked, a small panel picks any fidget (the dropdown, the ‹ › buttons, or the left/right arrow keys), and nothing is saved, so your real progress is untouched. `?test=dial` opens on a given fidget. "Relock" (`?test&fresh`) starts the throwaway run from zero to try the unlock flow with "+50 spins".
 - `?debug` shows the same panel but acts on your real saved progress.
 - `?reset` clears saved progress.
 
@@ -31,7 +31,8 @@ src/
     rotor.ts    grab-drag-flick rotation physics (finger = slipping spring)
     tilt.ts     springy hover/press tilt with spin wobble
     plate.ts    a flat rigid body you slide and twist with fingers (Moiré Slide)
-    pbd.ts      position-based particles: the spring mesh and linked bodies (chains, soft things)
+    pbd.ts      position-based particles: the spring mesh and linked bodies (chains, cloth, ribbons)
+    heightfield.ts  a grid of heights you paint or sweep into (sand), uploaded as normal + shade maps
     pick.ts     raycast a pointer at parts of a 3D fidget, or onto a tilted plane
     shapes.ts   outlines from SDFs or polar functions, bevelled slabs, rings
     gears.ts    gear outlines and twisted (herringbone) extrusions
@@ -69,6 +70,14 @@ fractions. Current units:
 | Moiré Slide | 1 turn of the top plate |
 | Cradle | 4 clacks |
 | Link Chain | 1 loop of the held end around the chain |
+| Gyro Top | 5 rotations of the top |
+| Wood Lathe | 1 turn (plus 5 for each finished piece) |
+| Jelly | 2 big wobbles |
+| Sequin Pad | 60 sequins flipped |
+| Sand Garden | 1 rake circle around the tray, or 1 turn of the tray |
+| Silk Ribbon | 1 loop of the held point around the ribbon |
+| Chainmail | 3 units dragged, plus 1 per big fling |
+| Flexi Snake | 1 full turn of its heading (a coil) |
 
 Check pacing in Node before shipping a fidget: drive it with a scripted gesture and count.
 

@@ -9,6 +9,14 @@ import { moireSlide } from './moire-slide';
 import { cradle } from './cradle';
 import { gearRing } from './gear-ring';
 import { linkChain } from './link-chain';
+import { gyroTop } from './gyro-top';
+import { woodLathe } from './wood-lathe';
+import { jelly } from './jelly';
+import { sequinPad } from './sequin-pad';
+import { sandGarden } from './sand-garden';
+import { silkRibbon } from './silk-ribbon';
+import { chainmail } from './chainmail';
+import { flexiSnake } from './flexi-snake';
 
 /**
  * Every fidget in the tree. The first one with no `unlock` is the starting fidget.
@@ -28,4 +36,13 @@ export const FIDGETS: FidgetDefinition[] = [
   cradle,
   gearRing,
   linkChain,
+  // Tier 2: tactile materials
+  gyroTop,
+  woodLathe,
+  jelly,
+  sequinPad,
+  sandGarden,
+  silkRibbon,
+  chainmail,
+  flexiSnake,
 ];

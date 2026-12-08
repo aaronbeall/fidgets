@@ -12,6 +12,8 @@ export interface FidgetPointer {
   /** seconds, monotonic */
   time: number;
   type: 'mouse' | 'touch' | 'pen';
+  /** Right mouse button (or pen barrel button): fidgets can treat it as a second hand. */
+  secondary: boolean;
   /**
    * The camera ray through the pointer, in the same local frame (origin, then direction).
    * Use it to pick parts of a 3D fidget precisely; `x`/`y` is where it meets the z = 0 plane.
@@ -23,6 +25,8 @@ export interface FidgetPointer {
 export interface FidgetContext {
   /** Environment map for shiny materials. */
   envMap: THREE.Texture;
+  /** The renderer, for fidgets that render to textures. */
+  renderer: THREE.WebGLRenderer;
   /**
    * Report rotations (or the fidget's equivalent unit of "spin"). Fractions are fine:
    * a fidget where 12 pops make a spin can call addSpins(1 / 12) per pop.

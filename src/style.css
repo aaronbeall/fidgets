@@ -159,8 +159,16 @@ body {
   cursor: pointer;
   touch-action: manipulation;
 }
-.debug button.locked { opacity: 0.55; border-style: dashed; }
-.debug button.on { background: #223; color: #fff; border-color: #223; opacity: 1; }
+.debug-pick {
+  min-height: 32px;
+  max-width: 200px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid #0002;
+  background: #fff8;
+  color: inherit;
+  font: inherit;
+}
 @media (min-width: 720px) {
   .debug { left: 14px; bottom: 14px; transform: none; align-items: flex-start; max-width: 320px; }
   .debug-row { justify-content: flex-start; }

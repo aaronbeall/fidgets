@@ -157,6 +157,7 @@ export class App {
     if (e.inst) return;
     e.inst = e.def.create({
       envMap: this.envMap,
+      renderer: this.renderer,
       sound: this.sound,
       haptic: (ms) => {
         if ('vibrate' in navigator) navigator.vibrate?.(ms);
@@ -306,6 +307,7 @@ export class App {
       y: (world.y - e.pos.y) / s,
       time: ev.timeStamp / 1000,
       type: (ev.pointerType as FidgetPointer['type']) || 'mouse',
+      secondary: ev.button === 2 || (ev.buttons & 2) !== 0,
       ray: {
         origin: [(r.origin.x - e.pos.x) / s, (r.origin.y - e.pos.y) / s, (r.origin.z - e.pos.z) / s],
         dir: [r.direction.x, r.direction.y, r.direction.z],
@@ -550,14 +552,35 @@ export class App {
       return b;
     };
 
-    const chipFor = new Map<Entry, HTMLButtonElement>();
-    this.entries.forEach((e, i) => chipFor.set(e, btn(chips, `${i + 1}. ${e.def.name}`, () => this.jumpTo(e))));
+    // Prev / a picker of every fidget / next: compact enough for a phone with 50 fidgets.
+    const step = (d: number) => {
+      const i = this.entries.indexOf(this.focus);
+      const n = this.entries.length;
+      this.jumpTo(this.entries[(i + d + n) % n]);
+    };
+    btn(chips, '‹', () => step(-1)).setAttribute('aria-label', 'Previous fidget');
+    const picker = document.createElement('select');
+    picker.className = 'debug-pick';
+    picker.onpointerdown = (ev) => ev.stopPropagation();
+    this.entries.forEach((e, i) => {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = `${i + 1}. ${e.def.name}`;
+      picker.appendChild(o);
+    });
+    picker.onchange = () => {
+      this.jumpTo(this.entries[Number(picker.value)]);
+      picker.blur();
+    };
+    chips.appendChild(picker);
+    btn(chips, '›', () => step(1)).setAttribute('aria-label', 'Next fidget');
     this.panel = {
       refresh: () => {
-        for (const [e, b] of chipFor) {
-          b.classList.toggle('on', e === this.focus);
-          b.classList.toggle('locked', !e.inst);
-        }
+        picker.value = String(this.entries.indexOf(this.focus));
+        this.entries.forEach((e, i) => {
+          const o = picker.options[i];
+          o.textContent = `${i + 1}. ${e.def.name}${e.inst ? '' : ' (locked)'}`;
+        });
       },
     };
 
@@ -583,10 +606,9 @@ export class App {
     }
 
     addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-      const i = this.entries.indexOf(this.focus);
-      const n = this.entries.length;
-      this.jumpTo(this.entries[(i + (ev.key === 'ArrowRight' ? 1 : -1) + n) % n]);
+      if (ev.target instanceof HTMLSelectElement) return;
+      if (ev.key === 'ArrowLeft') step(-1);
+      if (ev.key === 'ArrowRight') step(1);
     });
 
     document.body.appendChild(el);

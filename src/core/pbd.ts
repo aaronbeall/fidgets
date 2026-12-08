@@ -34,6 +34,13 @@ export interface Grab {
   z: number;
   /** Inverse stiffness of the finger spring. */
   compliance: number;
+  /** Target velocity, smoothed over frames, so a release can fling. */
+  vx: number;
+  vy: number;
+  vz: number;
+  lx: number;
+  ly: number;
+  lz: number;
 }
 
 export interface ParticleOptions {
@@ -132,8 +139,14 @@ export class Particles {
   }
 
   grab(index: number, x: number, y: number, z: number, compliance = 1e-6) {
-    this.grabs.set(index, { index, x, y, z, compliance });
+    this.grabs.set(index, { index, x, y, z, compliance, vx: 0, vy: 0, vz: 0, lx: x, ly: y, lz: z });
     this.wake();
+  }
+
+  /** How fast the finger holding `index` is moving (units/s), or zeros. */
+  grabVelocity(index: number): [number, number, number] {
+    const g = this.grabs.get(index);
+    return g ? [g.vx, g.vy, g.vz] : [0, 0, 0];
   }
 
   moveGrab(index: number, x: number, y: number, z: number) {
@@ -145,8 +158,12 @@ export class Particles {
     this.wake();
   }
 
+  /** Let go; the particle keeps the finger's velocity, so a release can fling. */
   release(index: number) {
+    const g = this.grabs.get(index);
+    if (!g) return;
     this.grabs.delete(index);
+    this.setVelocity(index, g.vx, g.vy, g.vz);
   }
 
   wake() {
@@ -183,6 +200,17 @@ export class Particles {
       return 0;
     }
     const h = this.o.step;
+    // Track how fast each finger moves, smoothed over a few frames.
+    if (dt > 0)
+      for (const g of this.grabs.values()) {
+        const k = Math.min(1, dt / 0.035);
+        g.vx += ((g.x - g.lx) / dt - g.vx) * k;
+        g.vy += ((g.y - g.ly) / dt - g.vy) * k;
+        g.vz += ((g.z - g.lz) / dt - g.vz) * k;
+        g.lx = g.x;
+        g.ly = g.y;
+        g.lz = g.z;
+      }
     this.acc += Math.min(dt, 0.1);
     let steps = 0;
     while (this.acc >= h) {

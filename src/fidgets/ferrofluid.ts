@@ -59,10 +59,10 @@ export const ferrofluid: FidgetDefinition = {
       color: '#050507',
       roughness: 0.07,
       metalness: 0.1,
-      clearcoat: 1,
+      clearcoat: 0.45,
       clearcoatRoughness: 0.03,
       envMap: ctx.envMap,
-      envMapIntensity: 1.4,
+      envMapIntensity: 0.75,
       flatShading: true,
     });
     fluidMat.onBeforeCompile = (shader) => {

@@ -28,8 +28,11 @@ import { lithophane } from './lithophane';
 import { hueWheel } from './hue-wheel';
 import { vortex } from './vortex';
 import { twistVase } from './twist-vase';
+import { gyroid } from './gyroid';
 import { ripplePond } from './ripple-pond';
 import { ferrofluid } from './ferrofluid';
+import { liquidChrome } from './liquid-chrome';
+import { lavaLamp } from './lava-lamp';
 
 /**
  * Every fidget in the tree. The first one with no `unlock` is the starting fidget.
@@ -72,5 +75,8 @@ export const FIDGETS: FidgetDefinition[] = [
   vortex,
   ripplePond,
   ferrofluid,
+  liquidChrome,
+  lavaLamp,
   twistVase,
+  gyroid,
 ];

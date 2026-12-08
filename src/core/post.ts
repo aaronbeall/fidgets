@@ -4,6 +4,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
 import type { ScreenEffect } from './types';
 
 /**
@@ -27,8 +29,8 @@ export class Post {
   /** 2 = full, 1 = reduced, 0 = off (device can't keep up). */
   private quality = 2;
   private size = new THREE.Vector2(1, 1);
-  private screenPasses = new Map<ScreenEffect, ShaderPass>();
-  private activePass: ShaderPass | null = null;
+  private screenPasses = new Map<ScreenEffect, ShaderPass | FeedbackPass>();
+  private activePass: ShaderPass | FeedbackPass | null = null;
   private time = 0;
 
   constructor(
@@ -106,11 +108,12 @@ export class Post {
    * `scale` one world unit in uv-y there, `amount` its strength.
    */
   setScreen(effect: ScreenEffect | null, center: THREE.Vector2, scale: number, amount: number) {
-    let pass: ShaderPass | null = null;
+    let pass: ShaderPass | FeedbackPass | null = null;
     if (effect && amount > 0.001) {
       pass = this.screenPasses.get(effect) ?? null;
       if (!pass) {
-        pass = new ShaderPass(screenShader(effect));
+        pass = effect.feedback ? new FeedbackPass(screenShader(effect)) : new ShaderPass(screenShader(effect));
+        pass.setSize(this.size.x * this.renderer.getPixelRatio(), this.size.y * this.renderer.getPixelRatio());
         this.screenPasses.set(effect, pass);
         this.composer.insertPass(pass, 1);
       }
@@ -123,7 +126,12 @@ export class Post {
       u.uScale.value = scale;
       u.uTime.value = this.time;
     }
-    for (const p of this.screenPasses.values()) p.enabled = p === pass;
+    for (const p of this.screenPasses.values()) {
+      const on = p === pass;
+      // A feedback pass starts from a clean slate each time it comes back on.
+      if (on && !p.enabled && p instanceof FeedbackPass) p.reset();
+      p.enabled = on;
+    }
     this.activePass = pass;
   }
 
@@ -162,6 +170,79 @@ export class Post {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+  }
+}
+
+/**
+ * A screen pass that can read its own previous output (`tPrev`), for video-feedback effects.
+ * It renders into one of two targets, copies that to the next pass, and swaps.
+ */
+class FeedbackPass extends Pass {
+  uniforms: Record<string, THREE.IUniform>;
+  private mat: THREE.ShaderMaterial;
+  private copy: THREE.ShaderMaterial;
+  private quad: FullScreenQuad;
+  private copyQuad: FullScreenQuad;
+  private a: THREE.WebGLRenderTarget;
+  private b: THREE.WebGLRenderTarget;
+
+  constructor(shader: { uniforms: Record<string, THREE.IUniform>; vertexShader: string; fragmentShader: string }) {
+    super();
+    this.uniforms = THREE.UniformsUtils.clone(shader.uniforms);
+    this.uniforms.tPrev = { value: null };
+    this.uniforms.uPrevValid = { value: 0 };
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: shader.vertexShader,
+      fragmentShader: shader.fragmentShader.replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse;\nuniform sampler2D tPrev;\nuniform float uPrevValid;'),
+    });
+    this.copy = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
+      vertexShader: CopyShader.vertexShader,
+      fragmentShader: CopyShader.fragmentShader,
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const opts = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    this.a = new THREE.WebGLRenderTarget(1, 1, opts);
+    this.b = new THREE.WebGLRenderTarget(1, 1, opts);
+    this.quad = new FullScreenQuad(this.mat);
+    this.copyQuad = new FullScreenQuad(this.copy);
+  }
+
+  reset() {
+    this.uniforms.uPrevValid.value = 0;
+  }
+
+  render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+    this.uniforms.tDiffuse.value = readBuffer.texture;
+    this.uniforms.tPrev.value = this.b.texture;
+    renderer.setRenderTarget(this.a);
+    this.quad.render(renderer);
+    this.uniforms.uPrevValid.value = 1;
+    this.copy.uniforms.tDiffuse.value = this.a.texture;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    if (this.clear) renderer.clear();
+    this.copyQuad.render(renderer);
+    const t = this.a;
+    this.a = this.b;
+    this.b = t;
+  }
+
+  setSize(w: number, h: number) {
+    this.a.setSize(w, h);
+    this.b.setSize(w, h);
+    this.uniforms.uPrevValid.value = 0;
+  }
+
+  dispose() {
+    this.a.dispose();
+    this.b.dispose();
+    this.mat.dispose();
+    this.copy.dispose();
+    this.quad.dispose();
+    this.copyQuad.dispose();
   }
 }
 

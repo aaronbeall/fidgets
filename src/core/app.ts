@@ -22,6 +22,24 @@ interface Entry {
   seed: Seed | null;
   /** Fractional spins not yet counted (fidgets may report e.g. 1/12 per bubble). */
   partial: number;
+  /** Displacement by another fidget (tier 6 world disturbances), springing back to rest. */
+  warp: Warp;
+}
+
+interface Warp {
+  off: THREE.Vector2;
+  vel: THREE.Vector2;
+  target: THREE.Vector2;
+  ang: number;
+  angVel: number;
+  spin: number;
+  /** 0..1 how far it has been pulled toward the source, for shrinking it as it goes. */
+  sink: number;
+}
+
+/** A fidget's unlock parents (one, or several for the finale). */
+export function parentsOf(u: { after: string | string[] }) {
+  return Array.isArray(u.after) ? u.after : [u.after];
 }
 
 interface Seed {
@@ -129,6 +147,7 @@ export class App {
       appear: 0,
       seed: null,
       partial: 0,
+      warp: { off: new THREE.Vector2(), vel: new THREE.Vector2(), target: new THREE.Vector2(), ang: 0, angVel: 0, spin: 0, sink: 0 },
     }));
     for (const e of this.entries) {
       e.holder.position.copy(e.pos);
@@ -169,6 +188,11 @@ export class App {
       },
       isFocused: () => this.focus === e,
       reducedMotion: this.reducedMotion,
+      world: {
+        disturb: (o) => this.disturbs.push({ from: e, pull: o.pull ?? 0, spin: o.spin ?? 0, reach: o.reach ?? 8 }),
+        neighbors: () =>
+          this.entries.filter((q) => q !== e && q.inst).map((q) => ({ x: q.pos.x + q.warp.off.x - e.pos.x, y: q.pos.y + q.warp.off.y - e.pos.y, r: q.inst!.radius })),
+      },
       addSpins: (n) => {
         // Whole spins go to the counter; fractions wait until they add up.
         e.partial += n;
@@ -188,7 +212,7 @@ export class App {
     this.hud.setCount(this.store.data.total);
     const fresh: Entry[] = [];
     for (const other of this.entries) {
-      if (other.def.unlock?.after === e.def.id && this.checkUnlock(other, false)) fresh.push(other);
+      if (other.def.unlock && parentsOf(other.def.unlock).includes(e.def.id) && this.checkUnlock(other, false)) fresh.push(other);
     }
     this.refreshSeeds();
     if (!fresh.length) return;
@@ -213,7 +237,7 @@ export class App {
   private checkUnlock(e: Entry, silent: boolean) {
     const u = e.def.unlock;
     if (!u || this.store.isUnlocked(e.def.id)) return false;
-    if (!this.store.isUnlocked(u.after) || this.store.spinsOf(u.after) < u.spins) return false;
+    for (const p of parentsOf(u)) if (!this.store.isUnlocked(p) || this.store.spinsOf(p) < u.spins) return false;
     this.store.unlock(e.def.id);
     return !silent;
   }
@@ -262,10 +286,12 @@ export class App {
   private refreshSeeds() {
     for (const e of this.entries) {
       const u = e.def.unlock;
-      const visible = !!u && !e.inst && this.store.isUnlocked(u.after);
+      const visible = !!u && !e.inst && parentsOf(u).every((p) => this.store.isUnlocked(p));
       if (visible && !e.seed) e.seed = this.makeSeed(e);
       if (e.seed) {
-        const progress = u ? Math.min(1, this.store.spinsOf(u.after) / u.spins) : 1;
+        // Several parents: the seed fills with their average progress.
+        const ps = u ? parentsOf(u) : [];
+        const progress = u ? ps.reduce((a, p) => a + Math.min(1, this.store.spinsOf(p) / u.spins), 0) / ps.length : 1;
         if (visible && Math.abs(progress - e.seed.progress) > 0.002) {
           e.seed.progress = progress;
           e.seed.ring.geometry.dispose();
@@ -345,7 +371,10 @@ export class App {
       if (!w) return;
       c.setPointerCapture(ev.pointerId);
       // Generous reach so a quick swipe starting just outside still catches it.
-      const e = this.nearest(w, 1.3);
+      const f = this.focus;
+      const s = Math.max(0.001, f.holder.scale.x);
+      const claimed = f.inst?.claims?.((w.x - f.pos.x) / s, (w.y - f.pos.y) / s) ? f : null;
+      const e = claimed ?? this.nearest(w, 1.3);
       if (e?.inst?.pointerDown(this.localPointer(e, ev, w))) {
         this.grips.set(ev.pointerId, { kind: 'fidget', entry: e });
         this.setFocus(e);
@@ -462,12 +491,10 @@ export class App {
 
     for (const e of this.entries) {
       if (!e.inst) continue;
-      if (e.appear < 1) {
-        e.appear = Math.min(1, e.appear + dt / 0.9);
-        e.holder.scale.setScalar(Math.max(0.001, easeOutBack(e.appear)));
-      }
+      if (e.appear < 1) e.appear = Math.min(1, e.appear + dt / 0.9);
       e.inst.update(dt, now);
     }
+    this.applyWarps(dt);
     for (const e of this.entries) {
       const s = e.seed;
       if (!s) continue;
@@ -494,6 +521,57 @@ export class App {
     }
     this.applyScreen();
     this.post.render(dt, glow, frameDt);
+  }
+
+  private disturbs: { from: Entry; pull: number; spin: number; reach: number }[] = [];
+
+  /** Move fidgets that other fidgets are disturbing this frame, and let the rest spring home. */
+  private applyWarps(dt: number) {
+    for (const e of this.entries) {
+      e.warp.target.set(0, 0);
+      e.warp.spin = 0;
+    }
+    for (const d of this.disturbs) {
+      for (const e of this.entries) {
+        if (e === d.from || !e.inst) continue;
+        const dx = d.from.pos.x - e.pos.x;
+        const dy = d.from.pos.y - e.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const f = Math.max(0, 1 - dist / d.reach);
+        if (f <= 0) continue;
+        const k = Math.max(-1, Math.min(1, d.pull)) * f * f;
+        // Pulled in, but never right on top of the source.
+        const stop = Math.max(0, 1 - (d.from.inst!.radius + e.inst.radius * 0.3) / Math.max(dist, 1e-3));
+        e.warp.target.x += dx * k * stop;
+        e.warp.target.y += dy * k * stop;
+        e.warp.spin += d.spin * f;
+      }
+    }
+    this.disturbs.length = 0;
+    // Springs: a little underdamped, so things thrown back overshoot and settle.
+    const h = Math.min(dt, 1 / 30);
+    for (const e of this.entries) {
+      const w = e.warp;
+      if (!e.inst) continue;
+      const kx = 40;
+      const c = 2 * Math.sqrt(kx) * 0.45;
+      w.vel.x += ((w.target.x - w.off.x) * kx - w.vel.x * c) * h;
+      w.vel.y += ((w.target.y - w.off.y) * kx - w.vel.y * c) * h;
+      w.off.addScaledVector(w.vel, h);
+      if (w.spin !== 0) {
+        w.angVel += (w.spin - w.angVel) * Math.min(1, h * 3);
+      } else {
+        // Wind down to the nearest whole turn.
+        const home = Math.round(w.ang / (Math.PI * 2)) * Math.PI * 2;
+        w.angVel += ((home - w.ang) * 12 - w.angVel * 4.5) * h;
+      }
+      w.ang += w.angVel * h;
+      const dist = Math.hypot(e.pos.x - this.focus.pos.x, e.pos.y - this.focus.pos.y) || 1;
+      w.sink = Math.min(0.85, w.off.length() / dist);
+      e.holder.position.set(e.pos.x + w.off.x, e.pos.y + w.off.y, e.pos.z);
+      e.holder.rotation.z = w.ang;
+      e.holder.scale.setScalar(Math.max(0.001, easeOutBack(e.appear)) * (1 - w.sink * 0.8));
+    }
   }
 
   private screenCenter = new THREE.Vector2();

@@ -52,3 +52,8 @@ export function mainUnlock(after: string, tier: number) {
 export function sideUnlock(after: string, tier: number) {
   return { after, spins: TIER_SPINS[tier] / 2 };
 }
+
+/** The finale: every listed fidget needs this many spins of its own. */
+export function finaleUnlock(after: string[], spins = TIER_SPINS[6]) {
+  return { after, spins };
+}

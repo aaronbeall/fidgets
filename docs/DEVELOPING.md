@@ -58,6 +58,9 @@ Flow (down and right) and Print (down and left). `place(branch, tier, side)` in 
 gives every fidget its spot, so the tree spirals out from Classic without hand-placed coordinates.
 A tier's main fidget unlocks at `TIER_SPINS[tier]` spins of the one before it (150, 250, 400, 600,
 800, 1000); its side fidgets need half that on the main fidget (`mainUnlock` / `sideUnlock`).
+The finale, Supernova, has several parents (`unlock.after` takes a list, see `finaleUnlock`): its
+seed shows once all of them are unlocked, fills with their average progress, and opens when each
+one has its own `spins`.
 
 ### What counts as a spin
 
@@ -101,6 +104,14 @@ fractions. Current units:
 | Comet | 1 orbit of the planet |
 | Aurora | 1 full sweep across the sky band (80% of its width) |
 | Hot End | 1 unit of extruded path (about one hand-sized loop) |
+| Black Hole, Fractal Dial | 1 turn |
+| Reality Peel | 1 peel (past half a unit) snapped back |
+| Glitch Button | 1 press |
+| Echo | 1 loop of the orb around the centre |
+| Hyperspace | 1 jump |
+| Endless Chain | 15 links printed |
+| Spaghetti | 2.5 for gathering a whole mess, 0.5 when the print rebuilds |
+| Supernova | 1 burst: 3 when fully charged, at least 1.5 for a part charge |
 
 Check pacing in Node before shipping a fidget: drive it with a scripted gesture and count.
 
@@ -116,6 +127,12 @@ Check pacing in Node before shipping a fidget: drive it with a scripted gesture 
 Pointers arrive in the fidget's local plane (world units, y up), with coalesced events for smooth input. Each pointer also carries its camera `ray`, so 3D fidgets can pick parts precisely (`core/pick.ts`). Call `ctx.addSpins(n)` whenever it completes a "spin", however your fidget defines one. Anything that reaches across the screen (light beams, spilled glow, projected flecks) should only run at full strength while `ctx.isFocused()`, and soften when `ctx.reducedMotion` is set. `ctx.renderer` is there for fidgets that draw into a render target (Kaleidoscope).
 
 From tier 4 on, a fidget can bend the whole screen: return a `screen` effect (see `ScreenEffect` in `core/types.ts`), a GLSL snippet that reads the rendered frame and writes a new colour, with helpers to work in the fidget's own world units. The app runs the strongest nearby one (normally the focused fidget's) between the scene and bloom, scaled by its `amount()` and softened for reduced motion; at 0 it costs nothing. Ramp `amount()` with `ctx.isFocused()` so effects fade in and out rather than switching. `Rotor` and `Tilt` cover the common feel; anything else is up to the fidget, including custom shaders or post effects.
+
+Tier 6 fidgets reach further:
+
+- `ctx.world.disturb({ pull, spin, reach })`, called every frame you want it, leans the other fidgets toward (or, with a negative `pull`, away from) this one and spins them; they spring back with a little overshoot when the calls stop, and spin winds down to a whole turn. `ctx.world.neighbors()` lists the other fidgets relative to this one, for things that collide with the tree (Endless Chain). Only disturb the world while focused.
+- A `ScreenEffect` with `feedback: true` also gets `tPrev`, its own output from the previous frame (`uPrevValid` is 0 on the first frame), for video-feedback trails (Echo). Make per-frame decay and zoom depend on `dt` so they look the same at any frame rate.
+- `claims(x, y)` lets the focused fidget take presses on parts that have spread beyond its `radius` (chain links, strands), even where another fidget is nearer.
 
 ## Testing physics in Node
 

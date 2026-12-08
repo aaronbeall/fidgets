@@ -37,6 +37,15 @@ import { comet } from './comet';
 import { aurora } from './aurora';
 import { hotEnd } from './hot-end';
 import { glowFilament } from './glow-filament';
+import { blackHole } from './black-hole';
+import { fractalDial } from './fractal-dial';
+import { realityPeel } from './reality-peel';
+import { glitchButton } from './glitch-button';
+import { echo } from './echo';
+import { hyperspace } from './hyperspace';
+import { endlessChain } from './endless-chain';
+import { spaghetti } from './spaghetti';
+import { supernova } from './supernova';
 import { ripplePond } from './ripple-pond';
 import { ferrofluid } from './ferrofluid';
 import { liquidChrome } from './liquid-chrome';
@@ -96,4 +105,15 @@ export const FIDGETS: FidgetDefinition[] = [
   aurora,
   hotEnd,
   glowFilament,
+  // Tier 6: unhinged
+  blackHole,
+  fractalDial,
+  realityPeel,
+  glitchButton,
+  echo,
+  hyperspace,
+  endlessChain,
+  spaghetti,
+  // Finale
+  supernova,
 ];

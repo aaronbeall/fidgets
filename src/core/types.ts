@@ -39,6 +39,22 @@ export interface FidgetContext {
   isFocused(): boolean;
   /** The visitor asked for less motion: soften screen effects. */
   reducedMotion: boolean;
+  /** The rest of the tree, for tier 6 fidgets that reach beyond themselves. */
+  world: WorldControl;
+}
+
+/** Lets a fidget move the other fidgets about. They always spring back to their places. */
+export interface WorldControl {
+  /**
+   * For this frame, pull the other fidgets toward this one and/or spin them. Call it every frame
+   * you want the effect; when you stop they spring back (with a little overshoot).
+   * `pull`: 0..1, the fraction of the way to this fidget (negative pushes them away).
+   * `spin`: rad/s to turn them about their own centers.
+   * `reach`: world units over which the effect fades out (default 8).
+   */
+  disturb(o: { pull?: number; spin?: number; reach?: number }): void;
+  /** The other unlocked fidgets, relative to this one's center (world units), with their radii. */
+  neighbors(): { x: number; y: number; r: number }[];
 }
 
 /** A live fidget in the scene. */
@@ -61,6 +77,12 @@ export interface FidgetInstance {
    * a refraction. See core/post.ts for what the shader gets. Created once, read every frame.
    */
   screen?: ScreenEffect;
+  /**
+   * For fidgets whose parts spread beyond `radius` (a chain, strands of filament): while this
+   * fidget is focused, a press where this returns true goes to it even if another fidget is nearer.
+   * `x`/`y` are local, as in FidgetPointer.
+   */
+  claims?(x: number, y: number): boolean;
   /** Hover position (mouse only) or null when the pointer leaves. */
   hover?(p: FidgetPointer | null): void;
   dispose?(): void;
@@ -71,8 +93,11 @@ export interface FidgetDefinition {
   name: string;
   /** Position in the world, in "slots" (multiplied by the app's tree spacing). */
   position: [number, number];
-  /** Unlock rule. Omit for the starting fidget. */
-  unlock?: { after: string; spins: number };
+  /**
+   * Unlock rule. Omit for the starting fidget. With several parents (the finale), each one
+   * needs `spins` of its own.
+   */
+  unlock?: { after: string | string[]; spins: number };
   /** Calm background colors (top, bottom) the canvas drifts to when this fidget is focused. */
   palette: { bgTop: string; bgBottom: string; ink: string };
   create(ctx: FidgetContext): FidgetInstance;
@@ -95,6 +120,11 @@ export interface ScreenEffect {
   /** Body of main(): read `vUv`, write `color`. */
   main: string;
   uniforms?: Record<string, { value: unknown }>;
+  /**
+   * Video feedback: the snippet also gets `tPrev`, this pass's own output from the previous
+   * frame (and `uPrevValid`, 0 on the first frame after it starts).
+   */
+  feedback?: boolean;
   /** How strong right now, 0..1. At 0 the pass is skipped. */
   amount(): number;
 }

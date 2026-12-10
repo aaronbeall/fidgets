@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Sound } from './audio';
 import { Store } from './store';
+import { Post } from './post';
 import { radialTexture } from './shapes';
 import type { FidgetDefinition, FidgetInstance, FidgetPointer } from './types';
 import { Hud } from '../ui/hud';
@@ -19,6 +20,26 @@ interface Entry {
   inst: FidgetInstance | null;
   appear: number;
   seed: Seed | null;
+  /** Fractional spins not yet counted (fidgets may report e.g. 1/12 per bubble). */
+  partial: number;
+  /** Displacement by another fidget (tier 6 world disturbances), springing back to rest. */
+  warp: Warp;
+}
+
+interface Warp {
+  off: THREE.Vector2;
+  vel: THREE.Vector2;
+  target: THREE.Vector2;
+  ang: number;
+  angVel: number;
+  spin: number;
+  /** 0..1 how far it has been pulled toward the source, for shrinking it as it goes. */
+  sink: number;
+}
+
+/** A fidget's unlock parents (one, or several for the finale). */
+export function parentsOf(u: { after: string | string[] }) {
+  return Array.isArray(u.after) ? u.after : [u.after];
 }
 
 interface Seed {
@@ -47,6 +68,8 @@ export class App {
   private entries: Entry[];
   private focus: Entry;
   private clock = performance.now() / 1000;
+  private post: Post;
+  private reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // Camera rig
   private camPos = new THREE.Vector2();
@@ -99,6 +122,8 @@ export class App {
     sc.far = 30;
     this.scene.add(this.sun, this.sun.target);
 
+    this.post = new Post(this.renderer, this.scene, this.camera);
+
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.13 }));
     ground.position.z = -0.32;
     ground.receiveShadow = true;
@@ -121,6 +146,8 @@ export class App {
       inst: null,
       appear: 0,
       seed: null,
+      partial: 0,
+      warp: { off: new THREE.Vector2(), vel: new THREE.Vector2(), target: new THREE.Vector2(), ang: 0, angVel: 0, spin: 0, sink: 0 },
     }));
     for (const e of this.entries) {
       e.holder.position.copy(e.pos);
@@ -154,11 +181,26 @@ export class App {
     if (e.inst) return;
     e.inst = e.def.create({
       envMap: this.envMap,
+      renderer: this.renderer,
       sound: this.sound,
       haptic: (ms) => {
         if ('vibrate' in navigator) navigator.vibrate?.(ms);
       },
-      addSpins: (n) => this.onSpins(e, n),
+      isFocused: () => this.focus === e,
+      reducedMotion: this.reducedMotion,
+      world: {
+        disturb: (o) => this.disturbs.push({ from: e, pull: o.pull ?? 0, spin: o.spin ?? 0, reach: o.reach ?? 8 }),
+        neighbors: () =>
+          this.entries.filter((q) => q !== e && q.inst).map((q) => ({ x: q.pos.x + q.warp.off.x - e.pos.x, y: q.pos.y + q.warp.off.y - e.pos.y, r: q.inst!.radius })),
+      },
+      addSpins: (n) => {
+        // Whole spins go to the counter; fractions wait until they add up.
+        e.partial += n;
+        const whole = Math.floor(e.partial + 1e-6);
+        if (whole <= 0) return;
+        e.partial -= whole;
+        this.onSpins(e, whole);
+      },
     });
     e.holder.add(e.inst.object);
     e.appear = instant ? 1 : 0;
@@ -168,22 +210,36 @@ export class App {
   private onSpins(e: Entry, n: number) {
     this.store.addSpins(e.def.id, n);
     this.hud.setCount(this.store.data.total);
+    const fresh: Entry[] = [];
     for (const other of this.entries) {
-      if (other.def.unlock?.after === e.def.id) this.checkUnlock(other, false);
+      if (other.def.unlock && parentsOf(other.def.unlock).includes(e.def.id) && this.checkUnlock(other, false)) fresh.push(other);
     }
     this.refreshSeeds();
+    if (!fresh.length) return;
+    // Several can open at once (Classic opens four branches): grow them in one by one.
+    fresh.forEach((f, i) =>
+      setTimeout(() => {
+        this.spawn(f, false);
+        this.sound.chime();
+      }, i * 420),
+    );
+    if (fresh.length === 1) {
+      this.hud.toast(`${fresh[0].def.name} unlocked`);
+      setTimeout(() => this.setFocus(fresh[0]), 900);
+    } else {
+      this.hud.toast(fresh.length === 2 ? `${fresh[0].def.name} and ${fresh[1].def.name} unlocked` : `${fresh.length} new fidgets unlocked`);
+      // Pull back so the new ones are in view around this one.
+      this.zoomTarget = Math.min(this.zoomTarget, 0.6);
+    }
   }
 
+  /** Unlock if its rule is met. Returns true if it just unlocked. */
   private checkUnlock(e: Entry, silent: boolean) {
     const u = e.def.unlock;
-    if (!u || this.store.isUnlocked(e.def.id)) return;
-    if (!this.store.isUnlocked(u.after) || this.store.spinsOf(u.after) < u.spins) return;
+    if (!u || this.store.isUnlocked(e.def.id)) return false;
+    for (const p of parentsOf(u)) if (!this.store.isUnlocked(p) || this.store.spinsOf(p) < u.spins) return false;
     this.store.unlock(e.def.id);
-    if (silent) return;
-    this.spawn(e, false);
-    this.sound.chime();
-    this.hud.toast(`${e.def.name} unlocked`);
-    setTimeout(() => this.setFocus(e), 900);
+    return !silent;
   }
 
   private setFocus(e: Entry) {
@@ -216,6 +272,7 @@ export class App {
     s.setProperty('--bg-top', p.bgTop);
     s.setProperty('--bg-bottom', p.bgBottom);
     s.setProperty('--ink', p.ink);
+    this.post.setPalette(p.bgTop, p.bgBottom, instant);
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', p.bgTop);
     this.hud.setName(this.unlockedCount() > 1 ? this.focus.def.name : '');
     if (instant) requestAnimationFrame(() => document.documentElement.classList.remove('no-transition'));
@@ -229,10 +286,12 @@ export class App {
   private refreshSeeds() {
     for (const e of this.entries) {
       const u = e.def.unlock;
-      const visible = !!u && !e.inst && this.store.isUnlocked(u.after);
+      const visible = !!u && !e.inst && parentsOf(u).every((p) => this.store.isUnlocked(p));
       if (visible && !e.seed) e.seed = this.makeSeed(e);
       if (e.seed) {
-        const progress = u ? Math.min(1, this.store.spinsOf(u.after) / u.spins) : 1;
+        // Several parents: the seed fills with their average progress.
+        const ps = u ? parentsOf(u) : [];
+        const progress = u ? ps.reduce((a, p) => a + Math.min(1, this.store.spinsOf(p) / u.spins), 0) / ps.length : 1;
         if (visible && Math.abs(progress - e.seed.progress) > 0.002) {
           e.seed.progress = progress;
           e.seed.ring.geometry.dispose();
@@ -274,12 +333,19 @@ export class App {
 
   private localPointer(e: Entry, ev: PointerEvent, world: THREE.Vector3): FidgetPointer {
     const s = Math.max(0.001, e.holder.scale.x);
+    // toWorld() just aimed the raycaster through this pointer.
+    const r = this.raycaster.ray;
     return {
       id: ev.pointerId,
       x: (world.x - e.pos.x) / s,
       y: (world.y - e.pos.y) / s,
       time: ev.timeStamp / 1000,
       type: (ev.pointerType as FidgetPointer['type']) || 'mouse',
+      secondary: ev.button === 2 || (ev.buttons & 2) !== 0,
+      ray: {
+        origin: [(r.origin.x - e.pos.x) / s, (r.origin.y - e.pos.y) / s, (r.origin.z - e.pos.z) / s],
+        dir: [r.direction.x, r.direction.y, r.direction.z],
+      },
     };
   }
 
@@ -305,7 +371,10 @@ export class App {
       if (!w) return;
       c.setPointerCapture(ev.pointerId);
       // Generous reach so a quick swipe starting just outside still catches it.
-      const e = this.nearest(w, 1.3);
+      const f = this.focus;
+      const s = Math.max(0.001, f.holder.scale.x);
+      const claimed = f.inst?.claims?.((w.x - f.pos.x) / s, (w.y - f.pos.y) / s) ? f : null;
+      const e = claimed ?? this.nearest(w, 1.3);
       if (e?.inst?.pointerDown(this.localPointer(e, ev, w))) {
         this.grips.set(ev.pointerId, { kind: 'fidget', entry: e });
         this.setFocus(e);
@@ -409,23 +478,23 @@ export class App {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     this.renderer.setSize(w, h, false);
+    this.post.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
   private frame() {
     const now = performance.now() / 1000;
-    const dt = Math.min(1 / 20, now - this.clock);
+    const frameDt = now - this.clock;
+    const dt = Math.min(1 / 20, frameDt);
     this.clock = now;
 
     for (const e of this.entries) {
       if (!e.inst) continue;
-      if (e.appear < 1) {
-        e.appear = Math.min(1, e.appear + dt / 0.9);
-        e.holder.scale.setScalar(Math.max(0.001, easeOutBack(e.appear)));
-      }
+      if (e.appear < 1) e.appear = Math.min(1, e.appear + dt / 0.9);
       e.inst.update(dt, now);
     }
+    this.applyWarps(dt);
     for (const e of this.entries) {
       const s = e.seed;
       if (!s) continue;
@@ -443,7 +512,96 @@ export class App {
 
     this.updateCamera(dt);
     this.hud.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    // Bloom follows whatever glowing fidget is in view (the focused one counts double).
+    let glow = 0;
+    for (const e of this.entries) {
+      if (!e.inst?.glow) continue;
+      const d = Math.hypot(e.pos.x - this.camPos.x, e.pos.y - this.camPos.y);
+      glow = Math.max(glow, e.inst.glow() * (e === this.focus ? 1 : 0.6) * Math.max(0, 1 - d / 6));
+    }
+    this.applyScreen();
+    this.post.render(dt, glow, frameDt);
+  }
+
+  private disturbs: { from: Entry; pull: number; spin: number; reach: number }[] = [];
+
+  /** Move fidgets that other fidgets are disturbing this frame, and let the rest spring home. */
+  private applyWarps(dt: number) {
+    for (const e of this.entries) {
+      e.warp.target.set(0, 0);
+      e.warp.spin = 0;
+    }
+    for (const d of this.disturbs) {
+      for (const e of this.entries) {
+        if (e === d.from || !e.inst) continue;
+        const dx = d.from.pos.x - e.pos.x;
+        const dy = d.from.pos.y - e.pos.y;
+        const dist = Math.hypot(dx, dy);
+        const f = Math.max(0, 1 - dist / d.reach);
+        if (f <= 0) continue;
+        const k = Math.max(-1, Math.min(1, d.pull)) * f * f;
+        // Pulled in, but never right on top of the source.
+        const stop = Math.max(0, 1 - (d.from.inst!.radius + e.inst.radius * 0.3) / Math.max(dist, 1e-3));
+        e.warp.target.x += dx * k * stop;
+        e.warp.target.y += dy * k * stop;
+        e.warp.spin += d.spin * f;
+      }
+    }
+    this.disturbs.length = 0;
+    // Springs: a little underdamped, so things thrown back overshoot and settle.
+    const h = Math.min(dt, 1 / 30);
+    for (const e of this.entries) {
+      const w = e.warp;
+      if (!e.inst) continue;
+      const kx = 40;
+      const c = 2 * Math.sqrt(kx) * 0.45;
+      w.vel.x += ((w.target.x - w.off.x) * kx - w.vel.x * c) * h;
+      w.vel.y += ((w.target.y - w.off.y) * kx - w.vel.y * c) * h;
+      w.off.addScaledVector(w.vel, h);
+      if (w.spin !== 0) {
+        w.angVel += (w.spin - w.angVel) * Math.min(1, h * 3);
+      } else {
+        // Wind down to the nearest whole turn.
+        const home = Math.round(w.ang / (Math.PI * 2)) * Math.PI * 2;
+        w.angVel += ((home - w.ang) * 12 - w.angVel * 4.5) * h;
+      }
+      w.ang += w.angVel * h;
+      const dist = Math.hypot(e.pos.x - this.focus.pos.x, e.pos.y - this.focus.pos.y) || 1;
+      w.sink = Math.min(0.85, w.off.length() / dist);
+      e.holder.position.set(e.pos.x + w.off.x, e.pos.y + w.off.y, e.pos.z);
+      e.holder.rotation.z = w.ang;
+      e.holder.scale.setScalar(Math.max(0.001, easeOutBack(e.appear)) * (1 - w.sink * 0.8));
+    }
+  }
+
+  private screenCenter = new THREE.Vector2();
+  private screenProbe = new THREE.Vector3();
+
+  /** Hand the strongest nearby screen effect (normally the focused fidget's) to the post stack. */
+  private applyScreen() {
+    let best: Entry | null = null;
+    let bestAmount = 0;
+    for (const e of this.entries) {
+      const fx = e.inst?.screen;
+      if (!fx) continue;
+      const d = Math.hypot(e.pos.x - this.camPos.x, e.pos.y - this.camPos.y);
+      const near = Math.max(0, 1 - d / 3);
+      const a = Math.min(1, Math.max(0, fx.amount())) * near * (this.reducedMotion ? 0.35 : 1);
+      if (a > bestAmount) {
+        bestAmount = a;
+        best = e;
+      }
+    }
+    if (!best) {
+      this.post.setScreen(null, this.screenCenter, 0, 0);
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    const p = this.screenProbe.copy(best.pos).project(this.camera);
+    this.screenCenter.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
+    const up = this.screenProbe.copy(best.pos).add(new THREE.Vector3(0, 1, 0)).project(this.camera);
+    const scale = Math.abs(up.y * 0.5 + 0.5 - this.screenCenter.y);
+    this.post.setScreen(best.inst!.screen!, this.screenCenter, scale, bestAmount);
   }
 
   private updateCamera(dt: number) {
@@ -520,14 +678,35 @@ export class App {
       return b;
     };
 
-    const chipFor = new Map<Entry, HTMLButtonElement>();
-    this.entries.forEach((e, i) => chipFor.set(e, btn(chips, `${i + 1}. ${e.def.name}`, () => this.jumpTo(e))));
+    // Prev / a picker of every fidget / next: compact enough for a phone with 50 fidgets.
+    const step = (d: number) => {
+      const i = this.entries.indexOf(this.focus);
+      const n = this.entries.length;
+      this.jumpTo(this.entries[(i + d + n) % n]);
+    };
+    btn(chips, '‹', () => step(-1)).setAttribute('aria-label', 'Previous fidget');
+    const picker = document.createElement('select');
+    picker.className = 'debug-pick';
+    picker.onpointerdown = (ev) => ev.stopPropagation();
+    this.entries.forEach((e, i) => {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = `${i + 1}. ${e.def.name}`;
+      picker.appendChild(o);
+    });
+    picker.onchange = () => {
+      this.jumpTo(this.entries[Number(picker.value)]);
+      picker.blur();
+    };
+    chips.appendChild(picker);
+    btn(chips, '›', () => step(1)).setAttribute('aria-label', 'Next fidget');
     this.panel = {
       refresh: () => {
-        for (const [e, b] of chipFor) {
-          b.classList.toggle('on', e === this.focus);
-          b.classList.toggle('locked', !e.inst);
-        }
+        picker.value = String(this.entries.indexOf(this.focus));
+        this.entries.forEach((e, i) => {
+          const o = picker.options[i];
+          o.textContent = `${i + 1}. ${e.def.name}${e.inst ? '' : ' (locked)'}`;
+        });
       },
     };
 
@@ -553,10 +732,9 @@ export class App {
     }
 
     addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-      const i = this.entries.indexOf(this.focus);
-      const n = this.entries.length;
-      this.jumpTo(this.entries[(i + (ev.key === 'ArrowRight' ? 1 : -1) + n) % n]);
+      if (ev.target instanceof HTMLSelectElement) return;
+      if (ev.key === 'ArrowLeft') step(-1);
+      if (ev.key === 'ArrowRight') step(1);
     });
 
     document.body.appendChild(el);

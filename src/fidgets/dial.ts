@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Rotor, smoothstep } from '../core/rotor';
 import { Tilt } from '../core/tilt';
 import { outlinePolar, ring, slab } from '../core/shapes';
+import { place, mainUnlock } from '../core/layout';
 import type { FidgetDefinition } from '../core/types';
 
 const NOTCHES = 12;
@@ -14,8 +15,8 @@ const TAU = Math.PI * 2;
 export const dial: FidgetDefinition = {
   id: 'dial',
   name: 'Dial',
-  position: [0.6, 0.75],
-  unlock: { after: 'classic', spins: 150 },
+  position: place('turn', 1),
+  unlock: mainUnlock('classic', 1),
   palette: { bgTop: '#f1e9e1', bgBottom: '#e2d0c3', ink: '#6b4c3f' },
 
   create(ctx) {
